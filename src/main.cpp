@@ -384,15 +384,13 @@ void publishHomeAssistantDiscovery() {
         "\"payload_not_available\":\"offline\"," +
         "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"],\"name\":\"" + HA_DEVICE_NAME + "\",\"model\":\"Wio Terminal\",\"manufacturer\":\"Seeed Studio\"}" +
     "}";
-    bool ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/elapsed/config").c_str(),
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/elapsed/config").c_str(),
                        elapsedConfig.c_str(), true);
-    Serial.print("Elapsed config publish result: ");
-    Serial.println(ok ? "SUCCESS" : "FAILED (Packet too big?)");
     
     // Discovery message for feeding time binary sensor
     String feedingConfig = String("{") +
-        "\"name\":\"Fish Feeding Time\"," +
-        "\"unique_id\":\"" + HA_DEVICE_ID + "_feeding\"," +
+        "\"name\":\"Feeding Required\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_feeding_required\"," +
         "\"state_topic\":\"" + MQTT_TOPIC_FEEDING_TIME + "\"," +
         "\"payload_on\":\"true\"," +
         "\"payload_off\":\"false\"," +
@@ -403,10 +401,8 @@ void publishHomeAssistantDiscovery() {
         "\"payload_not_available\":\"offline\"," +
         "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
     "}";
-    ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/feeding/config").c_str(),
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/feeding/config").c_str(),
                        feedingConfig.c_str(), true);
-    Serial.print("Feeding config publish result: ");
-    Serial.println(ok ? "SUCCESS" : "FAILED");
     
     // Discovery message for threshold number control
     String thresholdConfig = String("{") +
@@ -424,10 +420,8 @@ void publishHomeAssistantDiscovery() {
             "\"identifiers\":[\"" + HA_DEVICE_ID + "\"]" +
         "}" +
     "}";
-    ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID + "/threshold/config").c_str(),
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID + "/threshold/config").c_str(),
                        thresholdConfig.c_str(), true);
-    Serial.print("Threshold config publish result: ");
-    Serial.println(ok ? "SUCCESS" : "FAILED");
     
     Serial.println("Home Assistant discovery published!");
 }
@@ -442,7 +436,7 @@ void setup() {
 
     // Increase MQTT buffer size to handle Home Assistant discovery JSON
     // Default is 256 bytes, which is too small for our config payloads
-    mqttClient.setBufferSize(512);
+    mqttClient.setBufferSize(1024);
     
     // Initialize Buttons
     pinMode(BTN_RESET, INPUT_PULLUP);
