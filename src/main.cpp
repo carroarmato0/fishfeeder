@@ -6,9 +6,29 @@
 
 LGFX tft;
 
+// Presets for feeding schedules
+enum FeedingPreset {
+    PRESET_TWICE_DAILY,    // 12 hours
+    PRESET_DAILY,          // 24 hours
+    PRESET_EVERY_OTHER_DAY,// 48 hours
+    PRESET_TWICE_WEEKLY,   // 84 hours (3.5 days)
+    PRESET_WEEKLY,         // 168 hours (7 days)
+    PRESET_CUSTOM,         // User-defined
+    PRESET_COUNT           // Total number of presets
+};
+
 // ===== WiFi and MQTT Configuration =====
 // Edit these values for your network
 const bool ENABLE_WIFI = true; // Set to true to enable WiFi/MQTT (requires running MQTT broker)
+
+// Default preset schedule. Options:
+// PRESET_TWICE_DAILY, PRESET_DAILY, PRESET_EVERY_OTHER_DAY,
+// PRESET_TWICE_WEEKLY, PRESET_WEEKLY, PRESET_CUSTOM
+const FeedingPreset DEFAULT_FEEDING_PRESET = PRESET_WEEKLY;
+
+// Default number of days to use *only* if PRESET_CUSTOM is the default schedule.
+const unsigned long DEFAULT_CUSTOM_DAYS = 7;
+
 const char* WIFI_SSID = "";
 const char* WIFI_PASSWORD = "";
 
@@ -69,22 +89,10 @@ enum AppState {
     STATE_STATUS
 };
 
-// Presets for feeding schedules
-enum FeedingPreset {
-    PRESET_TWICE_DAILY,    // 12 hours
-    PRESET_DAILY,          // 24 hours
-    PRESET_EVERY_OTHER_DAY,// 48 hours
-    PRESET_TWICE_WEEKLY,   // 84 hours (3.5 days)
-    PRESET_WEEKLY,         // 168 hours (7 days)
-    PRESET_CUSTOM,         // User-defined
-    PRESET_COUNT           // Total number of presets
-};
-
-const FeedingPreset DEFAULT_FEEDING_PRESET = PRESET_WEEKLY;
-
-FeedingPreset currentPreset = DEFAULT_FEEDING_PRESET;
-unsigned long thresholdHours = 168; // Default to weekly
-unsigned long customThresholdDays = 7; // For custom preset adjustment
+// Schedule state variables - initialized in setup()
+FeedingPreset currentPreset;
+unsigned long thresholdHours;
+unsigned long customThresholdDays;
 
 AppState currentState = STATE_MAIN;
 unsigned long lastFedTime = 0;
@@ -732,12 +740,23 @@ void setup() {
 
     Serial.println("\n=== Wio Fish Timer Starting ===");
 
+    // Initialize schedule from default constants
+    currentPreset = DEFAULT_FEEDING_PRESET;
+    customThresholdDays = DEFAULT_CUSTOM_DAYS; // Set this first
+    thresholdHours = getPresetHours(currentPreset); // Now this works even if default is custom
+
+    // If the chosen default was NOT custom, it makes more sense for the custom
+    // setting to start from a value related to that default.
+    if (DEFAULT_FEEDING_PRESET != PRESET_CUSTOM) {
+        unsigned long days = thresholdHours / 24;
+        customThresholdDays = (days > 0) ? days : 1;
+    }
+
     if (ENABLE_WIFI) {
         // Increase MQTT buffer size to handle Home Assistant discovery JSON
         // Default is 256 bytes, which is too small for our config payloads
         mqttClient.setBufferSize(1024);
     }
-
     // Initialize Buttons
     pinMode(BTN_RESET, INPUT_PULLUP);
     pinMode(BTN_MENU, INPUT_PULLUP);
