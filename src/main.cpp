@@ -21,6 +21,7 @@ const char* MQTT_TOPIC_ELAPSED = "fishtimer/elapsed";
 const char* MQTT_TOPIC_THRESHOLD = "fishtimer/threshold";
 const char* MQTT_TOPIC_FEEDING_TIME = "fishtimer/feeding_time";
 const char* MQTT_TOPIC_SET_THRESHOLD = "fishtimer/set_threshold";
+const char* MQTT_TOPIC_DIAGNOSTICS = "fishtimer/diagnostics";
 
 // Home Assistant MQTT Discovery topics
 const char* HA_DISCOVERY_PREFIX = "homeassistant";
@@ -355,10 +356,18 @@ void publishMQTTStatus(unsigned long elapsed) {
     
     // Publish feeding time status
     mqttClient.publish(MQTT_TOPIC_FEEDING_TIME, isRedState ? "true" : "false");
+
+    // Publish diagnostics
+    String diagJson = String("{") +
+        "\"rssi\":" + String(WiFi.RSSI()) + "," +
+        "\"ip\":\"" + WiFi.localIP().toString() + "\"," +
+        "\"ssid\":\"" + String(WiFi.SSID()) + "\"," +
+        "\"uptime\":" + String(millis() / 1000) +
+    "}";
+    mqttClient.publish(MQTT_TOPIC_DIAGNOSTICS, diagJson.c_str());
     
     Serial.println("MQTT status published");
-    
-    }
+}
 
 
 void publishHomeAssistantDiscovery() {
@@ -422,6 +431,62 @@ void publishHomeAssistantDiscovery() {
     "}";
     mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID + "/threshold/config").c_str(),
                        thresholdConfig.c_str(), true);
+
+    // === Diagnostic Sensors ===
+    
+    // RSSI Sensor
+    String rssiConfig = String("{") +
+        "\"name\":\"WiFi Signal\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_rssi\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+        "\"value_template\":\"{{ value_json.rssi }}\"," +
+        "\"unit_of_measurement\":\"dBm\"," +
+        "\"device_class\":\"signal_strength\"," +
+        "\"entity_category\":\"diagnostic\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/rssi/config").c_str(),
+                       rssiConfig.c_str(), true);
+
+    // IP Address Sensor
+    String ipConfig = String("{") +
+        "\"name\":\"IP Address\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_ip\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+        "\"value_template\":\"{{ value_json.ip }}\"," +
+        "\"icon\":\"mdi:ip-network\"," +
+        "\"entity_category\":\"diagnostic\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/ip/config").c_str(),
+                       ipConfig.c_str(), true);
+
+    // SSID Sensor
+    String ssidConfig = String("{") +
+        "\"name\":\"WiFi SSID\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_ssid\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+        "\"value_template\":\"{{ value_json.ssid }}\"," +
+        "\"icon\":\"mdi:wifi\"," +
+        "\"entity_category\":\"diagnostic\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/ssid/config").c_str(),
+                       ssidConfig.c_str(), true);
+
+    // Uptime Sensor
+    String uptimeConfig = String("{") +
+        "\"name\":\"Uptime\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_uptime\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+        "\"value_template\":\"{{ value_json.uptime }}\"," +
+        "\"unit_of_measurement\":\"s\"," +
+        "\"device_class\":\"duration\"," +
+        "\"entity_category\":\"diagnostic\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/uptime/config").c_str(),
+                       uptimeConfig.c_str(), true);
     
     Serial.println("Home Assistant discovery published!");
 }
