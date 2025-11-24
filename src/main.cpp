@@ -22,6 +22,8 @@ const char* MQTT_TOPIC_ELAPSED = "fishtimer/elapsed";
 const char* MQTT_TOPIC_THRESHOLD = "fishtimer/threshold";
 const char* MQTT_TOPIC_FEEDING_TIME = "fishtimer/feeding_time";
 const char* MQTT_TOPIC_SET_THRESHOLD = "fishtimer/set_threshold";
+const char* MQTT_TOPIC_PRESET_STATE = "fishtimer/preset";
+const char* MQTT_TOPIC_SET_PRESET = "fishtimer/set_preset";
 const char* MQTT_TOPIC_DIAGNOSTICS = "fishtimer/diagnostics";
 
 // Home Assistant MQTT Discovery topics
@@ -67,20 +69,84 @@ enum AppState {
     STATE_STATUS
 };
 
+// Presets for feeding schedules
+enum FeedingPreset {
+    PRESET_TWICE_DAILY,    // 12 hours
+    PRESET_DAILY,          // 24 hours
+    PRESET_EVERY_OTHER_DAY,// 48 hours
+    PRESET_TWICE_WEEKLY,   // 84 hours (3.5 days)
+    PRESET_WEEKLY,         // 168 hours (7 days)
+    PRESET_CUSTOM,         // User-defined
+    PRESET_COUNT           // Total number of presets
+};
+
+const FeedingPreset DEFAULT_FEEDING_PRESET = PRESET_WEEKLY;
+
+FeedingPreset currentPreset = DEFAULT_FEEDING_PRESET;
+unsigned long thresholdHours = 168; // Default to weekly
+unsigned long customThresholdDays = 7; // For custom preset adjustment
+
 AppState currentState = STATE_MAIN;
 unsigned long lastFedTime = 0;
 bool isRedState = false;
-int warningDays = 1; // Default 1 day
 
 // Buttons
 const int BTN_RESET = WIO_5S_PRESS;
 const int BTN_MENU = WIO_KEY_C;
 const int BTN_UP = WIO_5S_UP;
 const int BTN_DOWN = WIO_5S_DOWN;
+const int BTN_LEFT = WIO_5S_LEFT;
+const int BTN_RIGHT = WIO_5S_RIGHT;
 const int BTN_TEST = WIO_KEY_A;
 const int BTN_STATUS = WIO_KEY_B;
 
 bool isTestMode = false;
+
+// ===== Helper Functions for Presets =====
+
+// Returns the threshold in hours for a given preset
+unsigned long getPresetHours(FeedingPreset preset) {
+    switch (preset) {
+        case PRESET_TWICE_DAILY: return 12;
+        case PRESET_DAILY: return 24;
+        case PRESET_EVERY_OTHER_DAY: return 48;
+        case PRESET_TWICE_WEEKLY: return 84;
+        case PRESET_WEEKLY: return 168;
+        case PRESET_CUSTOM: return customThresholdDays * 24;
+        default: return 168;
+    }
+}
+
+// Returns a short name for the preset
+const char* getPresetName(FeedingPreset preset) {
+    switch (preset) {
+        case PRESET_TWICE_DAILY: return "Twice Daily";
+        case PRESET_DAILY: return "Daily";
+        case PRESET_EVERY_OTHER_DAY: return "Every Other Day";
+        case PRESET_TWICE_WEEKLY: return "Twice a Week";
+        case PRESET_WEEKLY: return "Weekly";
+        case PRESET_CUSTOM: return "Custom";
+        default: return "Unknown";
+    }
+}
+
+// Returns a display-friendly string for the preset's interval
+String getPresetMenuString(FeedingPreset preset) {
+    unsigned long hours = getPresetHours(preset);
+    if (preset == PRESET_CUSTOM) {
+        return String(customThresholdDays) + " Days";
+    }
+    if (hours < 48) {
+        return String(hours) + " Hours";
+    } else {
+        // For 3.5 days, show a mixed value
+        if (hours == 84) {
+            return "3-4 Days";
+        }
+        return String(hours / 24) + " Days";
+    }
+}
+
 
 // Forward declarations
 void mqttCallback(char* topic, byte* payload, unsigned int length);
@@ -94,23 +160,23 @@ void drawFish(int x, int y, uint32_t baseColor) {
     tft.fillEllipse(x, y, 63, 33, TFT_BLACK);
     // Body - Red/Orange base for calico goldfish
     tft.fillEllipse(x, y, 60, 30, TFT_RED);
-    
+
     // Black outline for tail
     tft.fillTriangle(x - 50, y, x - 80, y - 22, x - 80, y + 22, TFT_BLACK);
     // Tail
     tft.fillTriangle(x - 50, y, x - 80, y - 20, x - 80, y + 20, TFT_ORANGE);
-    
+
     // Calico patches - White and black spots
     tft.fillCircle(x + 20, y - 5, 15, TFT_WHITE);
     tft.fillCircle(x - 10, y + 10, 12, TFT_WHITE);
     tft.fillCircle(x + 5, y - 15, 8, TFT_BLACK);
     tft.fillCircle(x - 25, y, 10, TFT_BLACK);
     tft.fillCircle(x - 60, y - 5, 8, TFT_ORANGE);
-    
+
     // Eye - larger and more expressive
     tft.fillCircle(x + 35, y - 10, 6, TFT_WHITE);
     tft.fillCircle(x + 37, y - 10, 3, TFT_BLACK);
-    
+
     // Open mouth (hungry!) - small circle to show "O" shape
     tft.fillCircle(x + 55, y + 5, 5, TFT_BLACK);
     tft.fillCircle(x + 55, y + 5, 3, isRedState ? TFT_RED : TFT_GREEN);
@@ -121,10 +187,10 @@ void drawBubbles(unsigned long elapsed) {
     // Each bubble rises at different speeds
     int baseY = 105; // Fish mouth area
     int baseX = 230; // Further right to avoid fish mouth (x=160 + 70)
-    
+
     // Calculate animation offset (wraps around every 3 seconds)
     int animOffset = (elapsed / 30) % 100;
-    
+
     // Draw 3 bubbles of varying sizes at different heights
     // Bubble 1 - Small
     int y1 = baseY - animOffset;
@@ -132,14 +198,14 @@ void drawBubbles(unsigned long elapsed) {
         tft.fillCircle(baseX, y1, 3, TFT_CYAN);
         tft.drawCircle(baseX, y1, 3, TFT_BLUE);
     }
-    
+
     // Bubble 2 - Medium (slower)
     int y2 = baseY - (animOffset * 2 / 3);
     if (y2 > 0 && y2 < 240) {
         tft.fillCircle(baseX + 10, y2, 5, TFT_CYAN);
         tft.drawCircle(baseX + 10, y2, 5, TFT_BLUE);
     }
-    
+
     // Bubble 3 - Large (slowest)
     int y3 = baseY - (animOffset / 2);
     if (y3 > 0 && y3 < 240) {
@@ -152,10 +218,10 @@ void drawFoodFlakes(unsigned long elapsed) {
     // Fish food flakes falling down when hungry
     int baseY = 10; // Top of screen
     int baseX = 230; // Above fish area
-    
+
     // Calculate animation offset (falling down, wraps around every 3 seconds)
     int animOffset = (elapsed / 30) % 100;
-    
+
     // Draw 4 food flakes of varying sizes falling down
     // Flake 1 - Small brown flake
     int y1 = baseY + animOffset;
@@ -163,20 +229,20 @@ void drawFoodFlakes(unsigned long elapsed) {
         tft.fillRect(baseX - 5, y1, 4, 3, TFT_BROWN);
         tft.drawRect(baseX - 5, y1, 4, 3, TFT_ORANGE);
     }
-    
+
     // Flake 2 - Medium (slower)
     int y2 = baseY + (animOffset * 2 / 3);
     if (y2 < 120) {
         tft.fillRect(baseX + 10, y2, 5, 4, TFT_ORANGE);
         tft.drawRect(baseX + 10, y2, 5, 4, TFT_BROWN);
     }
-    
+
     // Flake 3 - Small (fastest)
     int y3 = baseY + (animOffset * 4 / 3);
     if (y3 < 120) {
         tft.fillRect(baseX + 20, y3, 3, 3, TFT_BROWN);
     }
-    
+
     // Flake 4 - Tiny
     int y4 = baseY + (animOffset / 2);
     if (y4 < 120) {
@@ -191,20 +257,25 @@ void updateMainDisplay(unsigned long elapsed) {
     unsigned long minutes = seconds / 60;
     unsigned long hours = minutes / 60;
     unsigned long days = hours / 24;
-    
+
     seconds %= 60;
     minutes %= 60;
     hours %= 24;
 
     String timeStr = "";
-    if (days > 0) {
-        timeStr = String(days) + " days, " + String(hours) + "h and " + String(minutes) + "m";
-    } else if (hours > 0) {
-        timeStr = String(hours) + "h, " + String(minutes) + "m and " + String(seconds) + "s";
-    } else if (minutes > 0) {
-        timeStr = String(minutes) + "m and " + String(seconds) + "s";
+    // For shorter intervals, show more detail (h/m/s). For longer, show d/h/m.
+    if (thresholdHours >= 48) {
+        if (days > 0) {
+            timeStr = String(days) + "d, " + String(hours) + "h, " + String(minutes) + "m";
+        } else {
+            timeStr = String(hours) + "h, " + String(minutes) + "m, " + String(seconds) + "s";
+        }
     } else {
-        timeStr = String(seconds) + "s";
+        if (hours > 0) {
+            timeStr = String(hours) + "h, " + String(minutes) + "m, " + String(seconds) + "s";
+        } else {
+            timeStr = String(minutes) + "m, " + String(seconds) + "s";
+        }
     }
     timeStr += " ago";
 
@@ -214,7 +285,7 @@ void updateMainDisplay(unsigned long elapsed) {
     tft.setTextColor(TFT_BLACK, isRedState ? TFT_RED : TFT_GREEN);
     tft.drawString(timeStr, 160, 180, 4); // Font 4
     tft.setTextPadding(0);
-    
+
     tft.drawString("Since last fed", 160, 210, 2);
 }
 
@@ -227,17 +298,17 @@ void drawConnectionIcons() {
 
 void drawStatusScreen() {
     tft.fillScreen(TFT_BLACK);
-    
+
     // Title
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("Network Status", 160, 30, 4);
-    
+
     // WiFi Status
     tft.setTextDatum(MR_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("WiFi: ", 160, 80, 4);
-    
+
     String wifiStatus = "";
     uint32_t wifiColor = tft.color565(0, 0, 255); // Red (BGR swapped)
     if (wifiState == WIFI_CONNECTED) {
@@ -249,16 +320,16 @@ void drawStatusScreen() {
     } else {
         wifiStatus = "Disconnected";
     }
-    
+
     tft.setTextDatum(ML_DATUM);
     tft.setTextColor(wifiColor, TFT_BLACK);
     tft.drawString(wifiStatus, 160, 80, 4);
-    
+
     // MQTT Status
     tft.setTextDatum(MR_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("MQTT: ", 160, 120, 4);
-    
+
     String mqttStatus = "";
     uint32_t mqttColor = tft.color565(0, 0, 255); // Red (BGR swapped)
     if (mqttConnected) {
@@ -270,11 +341,11 @@ void drawStatusScreen() {
     } else {
         mqttStatus = "Disconnected";
     }
-    
+
     tft.setTextDatum(ML_DATUM);
     tft.setTextColor(mqttColor, TFT_BLACK);
     tft.drawString(mqttStatus, 160, 120, 4);
-    
+
     // IP Address
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -283,10 +354,10 @@ void drawStatusScreen() {
     } else {
         tft.drawString("IP: ---.---.---.---", 160, 170, 2);
     }
-    
+
     // Broker Address
     tft.drawString("Broker: " + String(MQTT_BROKER), 160, 200, 2);
-    
+
     // Exit instruction
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
     tft.drawString("Press any key to exit", 160, 230, 1);
@@ -296,17 +367,25 @@ void drawMenu() {
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
-    
+
     tft.drawString("Settings", 160, 40, 4);
-    
-    tft.drawString("Warning Threshold:", 160, 100, 2);
-    
-    tft.setTextSize(2);
-    tft.drawString(String(warningDays) + " Days", 160, 140, 4);
-    tft.setTextSize(1);
-    
-    tft.drawString("Use Joystick UP/DOWN", 160, 200, 2);
-    tft.drawString("Press Left Button to Exit", 160, 220, 2);
+
+    // Display the name of the current preset with pagination
+    tft.drawString("Feeding Schedule:", 160, 100, 2);
+    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    String presetString = String(getPresetName(currentPreset)) + " (" + String((int)currentPreset + 1) + "/" + String(PRESET_COUNT) + ")";
+    tft.drawString(presetString, 160, 130, 4);
+
+    // Display the interval for the current preset
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString(getPresetMenuString(currentPreset), 160, 170, 4);
+
+    if (currentPreset == PRESET_CUSTOM) {
+        tft.drawString("Use Joystick L/R to change days", 160, 210, 2);
+    } else {
+        tft.drawString("Use Joystick to Select Schedule", 160, 210, 2);
+    }
+    tft.drawString("Press D-Pad or Left Button to Exit", 160, 230, 2);
 }
 
 // WiFi and MQTT Functions
@@ -324,7 +403,7 @@ void checkWiFiConnection() {
             Serial.println("\nWiFi connected!");
             Serial.print("IP address: ");
             Serial.println(WiFi.localIP());
-            
+
             // Setup MQTT configuration (connection will be attempted in main loop)
             wifiClient.setTimeout(2000); // 2 second timeout to prevent blocking
             mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
@@ -360,20 +439,46 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     for (unsigned int i = 0; i < length; i++) {
         message += (char)payload[i];
     }
-    
+
     Serial.print("MQTT message received on ");
     Serial.print(topic);
     Serial.print(": ");
     Serial.println(message);
-    
-    // Handle threshold configuration
-    if (String(topic) == MQTT_TOPIC_SET_THRESHOLD) {
+
+    String topicStr = String(topic);
+
+    // Handle threshold configuration (for custom values)
+    if (topicStr == MQTT_TOPIC_SET_THRESHOLD) {
         int newThreshold = message.toInt();
-        if (newThreshold > 0 && newThreshold <= 365) {
-            warningDays = newThreshold;
+        if (newThreshold > 0) {
+            // If value is small (<= 30), assume it's in days. Otherwise, hours.
+            if (newThreshold <= 30) {
+                customThresholdDays = newThreshold;
+                thresholdHours = newThreshold * 24;
+            } else {
+                thresholdHours = newThreshold;
+                customThresholdDays = newThreshold / 24; // Update days for consistency
+            }
+            currentPreset = PRESET_CUSTOM; // Switch to custom mode
+
             Serial.print("Threshold updated to: ");
-            Serial.println(warningDays);
+            Serial.print(thresholdHours);
+            Serial.println(" hours");
         }
+    }
+
+    // Handle preset selection from HA dropdown
+    if (topicStr == MQTT_TOPIC_SET_PRESET) {
+        if (message == getPresetName(PRESET_TWICE_DAILY)) currentPreset = PRESET_TWICE_DAILY;
+        else if (message == getPresetName(PRESET_DAILY)) currentPreset = PRESET_DAILY;
+        else if (message == getPresetName(PRESET_EVERY_OTHER_DAY)) currentPreset = PRESET_EVERY_OTHER_DAY;
+        else if (message == getPresetName(PRESET_TWICE_WEEKLY)) currentPreset = PRESET_TWICE_WEEKLY;
+        else if (message == getPresetName(PRESET_WEEKLY)) currentPreset = PRESET_WEEKLY;
+        else if (message == getPresetName(PRESET_CUSTOM)) currentPreset = PRESET_CUSTOM;
+
+        thresholdHours = getPresetHours(currentPreset);
+        Serial.print("Preset updated to: ");
+        Serial.println(getPresetName(currentPreset));
     }
 }
 
@@ -387,33 +492,33 @@ void connectMQTT() {
         }
         lastRetryReset = millis();
     }
-    
+
     // Only try if we haven't exceeded retry limit
     if (mqttRetryCount >= MAX_MQTT_RETRIES) {
         return; // Will retry after reset interval
     }
-    
+
     // Don't retry too frequently - but allow immediate first attempt
     unsigned long now = millis();
     if (lastMqttAttempt > 0 && now - lastMqttAttempt < MQTT_RETRY_INTERVAL) {
         return; // Too soon to retry (applies only to retry attempts)
     }
-    
+
     if (!mqttClient.connected()) {
         Serial.print("Connecting to MQTT broker...");
         lastMqttAttempt = now;
-        
+
         // Attempt to connect (this can block briefly)
         if (mqttClient.connect("WioFishTimer", MQTT_USER, MQTT_PASSWORD)) {
             Serial.println("connected!");
             mqttConnected = true;
             mqttRetryCount = 0; // Reset retry count on success
-            
-            // Subscribe to configuration topic
+
+            // Subscribe to configuration topics
             mqttClient.subscribe(MQTT_TOPIC_SET_THRESHOLD);
-            Serial.print("Subscribed to: ");
-            Serial.println(MQTT_TOPIC_SET_THRESHOLD);
-            
+            mqttClient.subscribe(MQTT_TOPIC_SET_PRESET);
+            Serial.println("Subscribed to threshold and preset topics");
+
             // Publish Home Assistant discovery messages (only once)
             if (!discoveryPublished) {
                 publishHomeAssistantDiscovery();
@@ -430,14 +535,17 @@ void connectMQTT() {
 
 void publishMQTTStatus(unsigned long elapsed) {
     if (!mqttClient.connected()) return;
-    
+
     // Publish elapsed time (in seconds)
     unsigned long elapsedSeconds = elapsed / 1000;
     mqttClient.publish(MQTT_TOPIC_ELAPSED, String(elapsedSeconds).c_str());
-    
-    // Publish threshold
-    mqttClient.publish(MQTT_TOPIC_THRESHOLD, String(warningDays).c_str());
-    
+
+    // Publish threshold in hours
+    mqttClient.publish(MQTT_TOPIC_THRESHOLD, String(thresholdHours).c_str());
+
+    // Publish current preset name
+    mqttClient.publish(MQTT_TOPIC_PRESET_STATE, getPresetName(currentPreset));
+
     // Publish feeding time status
     mqttClient.publish(MQTT_TOPIC_FEEDING_TIME, isRedState ? "true" : "false");
 
@@ -449,21 +557,21 @@ void publishMQTTStatus(unsigned long elapsed) {
         "\"uptime\":" + String(millis() / 1000) +
     "}";
     mqttClient.publish(MQTT_TOPIC_DIAGNOSTICS, diagJson.c_str());
-    
+
     Serial.println("MQTT status published");
 }
 
 
 void publishHomeAssistantDiscovery() {
     if (!mqttClient.connected()) return;
-    
+
     Serial.println("Publishing Home Assistant discovery messages...");
-    
+
     // Availability topic
     const char* HA_AVAILABILITY_TOPIC = "fishtimer/status";
     // Publish online status (retain)
     mqttClient.publish(HA_AVAILABILITY_TOPIC, "online", true);
-    
+
     // Discovery message for elapsed time sensor
     String elapsedConfig = String("{") +
         "\"name\":\"Fish Timer Elapsed\"," +
@@ -479,7 +587,7 @@ void publishHomeAssistantDiscovery() {
     "}";
     mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/elapsed/config").c_str(),
                        elapsedConfig.c_str(), true);
-    
+
     // Discovery message for feeding time binary sensor
     String feedingConfig = String("{") +
         "\"name\":\"Feeding Required\"," +
@@ -496,16 +604,29 @@ void publishHomeAssistantDiscovery() {
     "}";
     mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/feeding/config").c_str(),
                        feedingConfig.c_str(), true);
-    
-    // Discovery message for threshold number control
+
+    // Discovery message for preset select dropdown
+    String presetSelectConfig = String("{") +
+        "\"name\":\"" + HA_DEVICE_NAME + " Preset\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_preset\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_PRESET_STATE + "\"," +
+        "\"command_topic\":\"" + MQTT_TOPIC_SET_PRESET + "\"," +
+        "\"options\":[\"Twice Daily\",\"Daily\",\"Every Other Day\",\"Twice a Week\",\"Weekly\",\"Custom\"]," +
+        "\"icon\":\"mdi:format-list-bulleted\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/select/" + HA_DEVICE_ID + "/preset/config").c_str(),
+                       presetSelectConfig.c_str(), true);
+
+    // Discovery message for threshold number control (now for Custom)
     String thresholdConfig = String("{") +
-        "\"name\":\"Fish Feeding Threshold\"," +
+        "\"name\":\"Custom Feeding Threshold\"," +
         "\"unique_id\":\"" + HA_DEVICE_ID + "_threshold\"," +
         "\"state_topic\":\"" + MQTT_TOPIC_THRESHOLD + "\"," +
         "\"command_topic\":\"" + MQTT_TOPIC_SET_THRESHOLD + "\"," +
-        "\"unit_of_measurement\":\"days\"," +
+        "\"unit_of_measurement\":\"h\"," +
         "\"min\":1," +
-        "\"max\":30," +
+        "\"max\":720," + // 30 days in hours
         "\"step\":1," +
         "\"mode\":\"box\"," +
         "\"icon\":\"mdi:calendar-clock\"," +
@@ -517,7 +638,7 @@ void publishHomeAssistantDiscovery() {
                        thresholdConfig.c_str(), true);
 
     // === Diagnostic Sensors ===
-    
+
     // RSSI Sensor
     String rssiConfig = String("{") +
         "\"name\":\"WiFi Signal\"," +
@@ -571,7 +692,7 @@ void publishHomeAssistantDiscovery() {
     "}";
     mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/uptime/config").c_str(),
                        uptimeConfig.c_str(), true);
-    
+
     Serial.println("Home Assistant discovery published!");
 }
 
@@ -580,7 +701,7 @@ void publishHomeAssistantDiscovery() {
 void setup() {
     Serial.begin(115200);
     delay(1000); // Give serial time to initialize
-    
+
     Serial.println("\n=== Wio Fish Timer Starting ===");
 
     if (ENABLE_WIFI) {
@@ -588,12 +709,14 @@ void setup() {
         // Default is 256 bytes, which is too small for our config payloads
         mqttClient.setBufferSize(1024);
     }
-    
+
     // Initialize Buttons
     pinMode(BTN_RESET, INPUT_PULLUP);
     pinMode(BTN_MENU, INPUT_PULLUP);
     pinMode(BTN_UP, INPUT_PULLUP);
     pinMode(BTN_DOWN, INPUT_PULLUP);
+    pinMode(WIO_5S_LEFT, INPUT_PULLUP);
+    pinMode(WIO_5S_RIGHT, INPUT_PULLUP);
     pinMode(BTN_TEST, INPUT_PULLUP);
     pinMode(BTN_STATUS, INPUT_PULLUP);
 
@@ -601,19 +724,19 @@ void setup() {
     tft.init();
     tft.setRotation(1); // Landscape (Flipped)
     tft.fillScreen(TFT_GREEN);
-    
+
     lastFedTime = millis();
-    
+
     // Draw UI immediately
     drawFish(160, 100, TFT_ORANGE);
     updateMainDisplay(0);
-    
+
     if (ENABLE_WIFI) {
         drawConnectionIcons(); // Show initial connection status
         // Start WiFi connection (non-blocking - will complete in loop())
         startWiFiConnection();
     }
-    
+
     Serial.println("Setup complete!");
 }
 
@@ -621,20 +744,20 @@ unsigned long lastUpdate = 0;
 
 void loop() {
     unsigned long currentMillis = millis();
-    
+
     // Check WiFi connection status (non-blocking)
     WiFiState previousState = wifiState;
-    
+
     // Handle WiFi Connection (Non-blocking)
     if (ENABLE_WIFI) {
         checkWiFiConnection();
-        
+
         // Update connection icons if state changed
         if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
             drawConnectionIcons();
             mqttConnected = mqttClient.connected();
         }
-        
+
         // Handle MQTT (only if WiFi is connected)
         if (wifiState == WIFI_CONNECTED && mqttRetryCount < MAX_MQTT_RETRIES) {
             if (!mqttClient.connected()) {
@@ -642,7 +765,7 @@ void loop() {
             } else {
                 mqttClient.loop(); // Process incoming messages only if connected
             }
-            
+
             // Publish status periodically (only if MQTT is connected)
             if (mqttClient.connected() && currentMillis - lastMqttPublish > MQTT_PUBLISH_INTERVAL) {
                 unsigned long elapsed = currentMillis - lastFedTime;
@@ -651,7 +774,7 @@ void loop() {
             }
         }
     }
-    
+
     // Handle Menu Toggle
     if (digitalRead(BTN_MENU) == LOW) {
         delay(200); // Debounce
@@ -679,51 +802,95 @@ void loop() {
     }
 
     if (currentState == STATE_MENU) {
+        bool changed = false;
+
+        // UP cycles presets down
         if (digitalRead(BTN_UP) == LOW) {
             delay(150);
-            warningDays++;
-            drawMenu();
+            int nextPreset = (int)currentPreset - 1;
+            if (nextPreset < PRESET_TWICE_DAILY) nextPreset = PRESET_CUSTOM;
+            currentPreset = (FeedingPreset)nextPreset;
+            changed = true;
             while(digitalRead(BTN_UP) == LOW);
         }
+        // DOWN cycles presets up
         if (digitalRead(BTN_DOWN) == LOW) {
             delay(150);
-            if (warningDays > 1) warningDays--;
-            drawMenu();
+            int nextPreset = (int)currentPreset + 1;
+            if (nextPreset >= PRESET_COUNT) nextPreset = PRESET_TWICE_DAILY;
+            currentPreset = (FeedingPreset)nextPreset;
+            changed = true;
             while(digitalRead(BTN_DOWN) == LOW);
         }
-    } else if (currentState == STATE_STATUS) {
-        // Check for timeout (5 seconds) or any button press
-        if (millis() - statusScreenStart > 5000 || 
-            digitalRead(BTN_MENU) == LOW || 
-            digitalRead(BTN_RESET) == LOW || 
-            digitalRead(BTN_TEST) == LOW || 
-            digitalRead(BTN_UP) == LOW || 
-            digitalRead(BTN_DOWN) == LOW ||
-            digitalRead(BTN_STATUS) == LOW) {
-            
+
+        // LEFT/RIGHT adjust custom days, but only in custom mode
+        if (currentPreset == PRESET_CUSTOM) {
+            if (digitalRead(BTN_RIGHT) == LOW) {
+                delay(150);
+                if (customThresholdDays < 30) customThresholdDays++;
+                changed = true;
+                while(digitalRead(BTN_RIGHT) == LOW);
+            }
+            if (digitalRead(BTN_LEFT) == LOW) {
+                delay(150);
+                if (customThresholdDays > 1) customThresholdDays--;
+                changed = true;
+                while(digitalRead(BTN_LEFT) == LOW);
+            }
+        }
+
+        if (changed) {
+            thresholdHours = getPresetHours(currentPreset);
+            drawMenu();
+            // Immediately publish the change to HA
+            if (mqttClient.connected()) {
+                publishMQTTStatus(millis() - lastFedTime);
+            }
+        }
+
+        // Allow exiting menu with D-Pad press (without reset)
+        if (digitalRead(BTN_RESET) == LOW) {
+            delay(200); // Debounce
             currentState = STATE_MAIN;
             // Redraw Main
             isRedState = false; // Reset state to force correct background check
-            tft.fillScreen(TFT_GREEN); 
+            tft.fillScreen(TFT_GREEN); // Default background, will be corrected in loop
+            drawFish(160, 100, TFT_ORANGE);
+            while(digitalRead(BTN_RESET) == LOW); // Wait for release
+        }
+    } else if (currentState == STATE_STATUS) {
+        // Check for timeout (5 seconds) or any button press
+        if (millis() - statusScreenStart > 5000 ||
+            digitalRead(BTN_MENU) == LOW ||
+            digitalRead(BTN_RESET) == LOW ||
+            digitalRead(BTN_TEST) == LOW ||
+            digitalRead(BTN_UP) == LOW ||
+            digitalRead(BTN_DOWN) == LOW ||
+            digitalRead(BTN_STATUS) == LOW) {
+
+            currentState = STATE_MAIN;
+            // Redraw Main
+            isRedState = false; // Reset state to force correct background check
+            tft.fillScreen(TFT_GREEN);
             drawFish(160, 100, TFT_ORANGE);
             updateMainDisplay(millis() - lastFedTime);
-            
+
             // Debounce if button was pressed
             delay(200);
         }
     } else {
         // STATE_MAIN
-        
+
         // Check Test Button
         if (digitalRead(BTN_TEST) == LOW) {
             delay(200); // Debounce
             isTestMode = !isTestMode;
-            
+
             // Force update to reflect state immediately
-            unsigned long thresholdMs = (unsigned long)warningDays * 24 * 60 * 60 * 1000UL;
+            unsigned long thresholdMs = thresholdHours * 60 * 60 * 1000UL;
             unsigned long currentMillis = millis();
             unsigned long elapsed = currentMillis - lastFedTime;
-            
+
             if (isTestMode) {
                 isRedState = true;
                 tft.fillScreen(TFT_RED);
@@ -741,7 +908,7 @@ void loop() {
             }
             updateMainDisplay(elapsed);
             drawConnectionIcons(); // Redraw icons after background change
-            
+
             while(digitalRead(BTN_TEST) == LOW);
         }
 
@@ -759,9 +926,9 @@ void loop() {
         }
 
         // Check Threshold
-        unsigned long thresholdMs = (unsigned long)warningDays * 24 * 60 * 60 * 1000UL;
+        unsigned long thresholdMs = thresholdHours * 60 * 60 * 1000UL;
         unsigned long elapsed = currentMillis - lastFedTime;
-        
+
         if (!isTestMode) {
             if (!isRedState && elapsed >= thresholdMs) {
                 isRedState = true;
@@ -774,22 +941,22 @@ void loop() {
                  drawFish(160, 100, TFT_ORANGE);
             }
         }
-        
+
         // Update Display
         if (currentMillis - lastUpdate > 100) { // Update every 100ms for smooth animation
             lastUpdate = currentMillis;
             unsigned long elapsed = currentMillis - lastFedTime;
-            
+
             // Clear animation area by redrawing background strips
             tft.fillRect(225, 0, 50, 120, isRedState ? TFT_RED : TFT_GREEN);
-            
+
             // Show food flakes when hungry (red), bubbles when not hungry (green)
             if (isRedState) {
                 drawFoodFlakes(elapsed);
             } else {
                 drawBubbles(elapsed);
             }
-            
+
             // Update time display every second
             static unsigned long lastTextUpdate = 0;
             if (currentMillis - lastTextUpdate > 1000) {

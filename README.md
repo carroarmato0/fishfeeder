@@ -4,20 +4,31 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
 
 ## ✨ Features
 
+### 📅 Preset Feeding Schedules
+- Replaces the simple day-based threshold with intuitive, common feeding schedules:
+  - **Twice Daily** (12 hours): For active tropical fish, young goldfish.
+  - **Daily** (24 hours): Standard for most fish.
+  - **Every Other Day** (48 hours): For mature fish or lower metabolism species.
+  - **Twice Weekly** (84 hours / 3-4 days): For certain species that tolerate longer intervals.
+  - **Weekly** (168 hours / 7 days): Typical for calico goldfish (default).
+  - **Custom** (1-30 days): Flexible option for special needs, adjustable in the menu.
+- **Default Preset**: Set to `Weekly` (configurable in `src/main.cpp`).
+
 ### 🎨 Visual Interface
 - **Calico Goldfish**: A custom-drawn goldfish with animated bubbles and swimming food flakes.
 - **Dynamic Status**:
   - **Green Background**: Fish are happy (fed recently).
   - **Red Background**: Fish are hungry (threshold exceeded).
-- **Time Display**: Shows exactly how long it's been since the last feeding (Days, Hours, Minutes).
+- **Time Display**: Shows exactly how long it's been since the last feeding (Days, Hours, Minutes, Seconds) with adaptive granularity.
 
 ### 🏠 Home Assistant Integration
 - **Auto-Discovery**: Automatically appears in Home Assistant as "Fish Feeding Timer".
 - **Sensors**:
-  - `sensor.fish_timer_elapsed`: Time elapsed since last feeding.
+  - `sensor.fish_timer_elapsed`: Time elapsed since last feeding (in seconds).
   - `binary_sensor.feeding_required`: Alerts when feeding is due.
 - **Controls**:
-  - `number.fish_feeding_threshold`: Adjust the warning threshold (1-30 days) remotely.
+  - `select.fish_feeding_timer_preset`: Choose from predefined feeding schedules (e.g., "Weekly", "Daily").
+  - `number.custom_feeding_threshold`: Adjust the custom warning threshold (1-720 hours) remotely. This is active only when the "Custom" preset is selected via the `select` entity.
 - **Diagnostics**:
   - Real-time monitoring of WiFi Signal (RSSI), IP Address, SSID, and System Uptime.
 
@@ -87,20 +98,24 @@ If audio alerts are required, consider using an external piezo buzzer connected 
 ## 🎮 Controls
 
 - **Reset Button (Top Left)**: Press to reset the timer after feeding the fish.
-- **Button C (Left)**: Open/Close the **Settings Menu**.
+- **Button C (Left)**: Open/Close the **Settings Menu**. Also exits the Settings Menu without resetting the timer.
 - **Button A (Right)**: **Test Mode** (Simulates a "Hungry" state to check animations and alerts).
-- **Joystick Up/Down**: Adjust the feeding threshold (in Days) while in the Settings Menu.
+- **Joystick Up/Down**: While in the Settings Menu, cycle through the predefined feeding schedule presets.
+- **Joystick Left/Right**: While in the Settings Menu and the "Custom" preset is selected, adjust the number of days for the custom threshold.
+- **D-Pad Center Button**: While in the Settings Menu, exits to the main screen without resetting the timer.
 
 ## 📊 MQTT Topics
 
 The device publishes to the following topics:
 - `fishtimer/elapsed`: Seconds since last fed.
 - `fishtimer/feeding_time`: `true` if hungry, `false` if okay.
-- `fishtimer/threshold`: Current threshold setting.
+- `fishtimer/threshold`: Current threshold setting (in hours).
+- `fishtimer/preset`: Current active feeding schedule preset (e.g., "Weekly", "Custom").
 - `fishtimer/diagnostics`: JSON payload with system health data.
 
 It subscribes to:
-- `fishtimer/set_threshold`: Set the threshold (payload: integer days).
+- `fishtimer/set_threshold`: Set the custom threshold (payload: integer hours or days, which are converted to hours).
+- `fishtimer/set_preset`: Set the active preset (payload: string name, e.g., "Daily", "Custom").
 
 ## 🧩 Dependencies
 
