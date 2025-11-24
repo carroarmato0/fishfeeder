@@ -8,7 +8,7 @@ LGFX tft;
 
 // ===== WiFi and MQTT Configuration =====
 // Edit these values for your network
-const bool ENABLE_WIFI = true; // Set to false to disable WiFi/MQTT
+const bool ENABLE_WIFI = true; // Set to true to enable WiFi/MQTT (requires running MQTT broker)
 const char* WIFI_SSID = "";
 const char* WIFI_PASSWORD = "";
 
@@ -16,10 +16,6 @@ const char* MQTT_BROKER = "mqtt.lan";
 const int MQTT_PORT = 1883;
 const char* MQTT_USER = "";
 const char* MQTT_PASSWORD = "";
-
-// ... (existing code) ...
-
-
 
 // MQTT Topics
 const char* MQTT_TOPIC_ELAPSED = "fishtimer/elapsed";
@@ -54,9 +50,10 @@ const unsigned long WIFI_CONNECT_TIMEOUT = 15000; // 15 seconds total
 // MQTT connection state
 bool mqttConnected = false;
 int mqttRetryCount = 0;
-const int MAX_MQTT_RETRIES = 3;
+const int MAX_MQTT_RETRIES = 1; // Only try once, then wait for reset interval
 unsigned long lastMqttAttempt = 0;
 const unsigned long MQTT_RETRY_INTERVAL = 30000; // 30 seconds between retries
+bool discoveryPublished = false; // Track if HA discovery has been published
 // ===== End Configuration =====
 
 // Constants
@@ -248,7 +245,7 @@ void drawStatusScreen() {
         wifiColor = TFT_MAGENTA; // MAGENTA displays as green on this display
     } else if (wifiState == WIFI_CONNECTING) {
         wifiStatus = "Connecting...";
-        wifiColor = tft.color565(0, 255, 255); // Yellow (BGR swapped)
+        wifiColor = tft.color565(255, 255, 0); // Explicit yellow RGB
     } else {
         wifiStatus = "Disconnected";
     }
@@ -269,7 +266,7 @@ void drawStatusScreen() {
         mqttColor = TFT_MAGENTA; // MAGENTA displays as green on this display
     } else if (wifiState == WIFI_CONNECTED && !mqttConnected) {
         mqttStatus = "Connecting...";
-        mqttColor = tft.color565(0, 255, 255); // Yellow (BGR swapped)
+        mqttColor = tft.color565(255, 255, 0); // Explicit yellow RGB
     } else {
         mqttStatus = "Disconnected";
     }
@@ -328,10 +325,11 @@ void checkWiFiConnection() {
             Serial.print("IP address: ");
             Serial.println(WiFi.localIP());
             
-            // Setup MQTT now that WiFi is connected
+            // Setup MQTT configuration (connection will be attempted in main loop)
+            wifiClient.setTimeout(2000); // 2 second timeout to prevent blocking
             mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
             mqttClient.setCallback(mqttCallback);
-            connectMQTT();
+            // Don't call connectMQTT() here - it will be called from main loop's MQTT handling
         } else if (millis() - wifiConnectStart > WIFI_CONNECT_TIMEOUT) {
             wifiState = WIFI_FAILED;
             Serial.println("\nWiFi connection timeout - continuing offline");
@@ -380,16 +378,25 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 }
 
 void connectMQTT() {
-    // Only try if we haven't exceeded retry limit
-    if (mqttRetryCount >= MAX_MQTT_RETRIES) {
-        Serial.println("Max MQTT retries reached - giving up");
-        return;
+    // Reset retry count periodically (every 5 minutes) to allow reconnection
+    static unsigned long lastRetryReset = 0;
+    if (millis() - lastRetryReset > 300000) { // 5 minutes
+        if (mqttRetryCount >= MAX_MQTT_RETRIES) {
+            Serial.println("Resetting MQTT retry count to allow reconnection attempts");
+            mqttRetryCount = 0;
+        }
+        lastRetryReset = millis();
     }
     
-    // Don't retry too frequently
+    // Only try if we haven't exceeded retry limit
+    if (mqttRetryCount >= MAX_MQTT_RETRIES) {
+        return; // Will retry after reset interval
+    }
+    
+    // Don't retry too frequently - but allow immediate first attempt
     unsigned long now = millis();
-    if (now - lastMqttAttempt < MQTT_RETRY_INTERVAL && mqttRetryCount > 0) {
-        return; // Too soon to retry
+    if (lastMqttAttempt > 0 && now - lastMqttAttempt < MQTT_RETRY_INTERVAL) {
+        return; // Too soon to retry (applies only to retry attempts)
     }
     
     if (!mqttClient.connected()) {
@@ -407,8 +414,11 @@ void connectMQTT() {
             Serial.print("Subscribed to: ");
             Serial.println(MQTT_TOPIC_SET_THRESHOLD);
             
-            // Publish Home Assistant discovery messages
-            publishHomeAssistantDiscovery();
+            // Publish Home Assistant discovery messages (only once)
+            if (!discoveryPublished) {
+                publishHomeAssistantDiscovery();
+                discoveryPublished = true;
+            }
         } else {
             Serial.print("failed, rc=");
             Serial.println(mqttClient.state());
