@@ -68,6 +68,22 @@ This project uses **PlatformIO**.
 3. Connect your Wio Terminal via USB.
 4. Click **Upload** (Right arrow icon in the bottom toolbar).
 
+## ⚠️ Known Limitations
+
+### Buzzer Hardware Conflict
+The Wio Terminal's built-in buzzer (`WIO_BUZZER` pin) was initially implemented to provide audio alerts when feeding was overdue. However, testing revealed a critical hardware/library conflict:
+
+- **Issue**: The Arduino `tone()` function (used for buzzer control) causes the display to go completely black and renders the device unresponsive
+- **Root Cause**: PWM signals from the buzzer interfere with the LovyanGFX display library, likely due to shared hardware timers or resources
+- **Attempted Solutions**: 
+  - Moved buzzer calls after display updates
+  - Removed blocking `delay()` calls
+  - Used non-blocking tone duration parameter
+- **Result**: All approaches resulted in display failure when buzzer was activated
+- **Resolution**: Buzzer functionality was completely removed from the codebase
+
+If audio alerts are required, consider using an external piezo buzzer connected to a different GPIO pin, though this may require testing to ensure it doesn't conflict with display operation.
+
 ## 🎮 Controls
 
 - **Reset Button (Top Left)**: Press to reset the timer after feeding the fish.

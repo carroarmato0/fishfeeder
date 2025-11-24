@@ -741,6 +741,7 @@ void loop() {
             }
             updateMainDisplay(elapsed);
             drawConnectionIcons(); // Redraw icons after background change
+            
             while(digitalRead(BTN_TEST) == LOW);
         }
 
@@ -773,10 +774,11 @@ void loop() {
                  drawFish(160, 100, TFT_ORANGE);
             }
         }
-
+        
         // Update Display
         if (currentMillis - lastUpdate > 100) { // Update every 100ms for smooth animation
             lastUpdate = currentMillis;
+            unsigned long elapsed = currentMillis - lastFedTime;
             
             // Clear animation area by redrawing background strips
             tft.fillRect(225, 0, 50, 120, isRedState ? TFT_RED : TFT_GREEN);
