@@ -386,7 +386,8 @@ void publishHomeAssistantDiscovery() {
     "}";
     bool ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/elapsed/config").c_str(),
                        elapsedConfig.c_str(), true);
-    Serial.print("Elapsed discovery publish result: "); Serial.println(ok);
+    Serial.print("Elapsed config publish result: ");
+    Serial.println(ok ? "SUCCESS" : "FAILED (Packet too big?)");
     
     // Discovery message for feeding time binary sensor
     String feedingConfig = String("{") +
@@ -404,6 +405,8 @@ void publishHomeAssistantDiscovery() {
     "}";
     ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/feeding/config").c_str(),
                        feedingConfig.c_str(), true);
+    Serial.print("Feeding config publish result: ");
+    Serial.println(ok ? "SUCCESS" : "FAILED");
     
     // Discovery message for threshold number control
     String thresholdConfig = String("{") +
@@ -421,8 +424,10 @@ void publishHomeAssistantDiscovery() {
             "\"identifiers\":[\"" + HA_DEVICE_ID + "\"]" +
         "}" +
     "}";
-    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID + "/threshold/config").c_str(),
+    ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID + "/threshold/config").c_str(),
                        thresholdConfig.c_str(), true);
+    Serial.print("Threshold config publish result: ");
+    Serial.println(ok ? "SUCCESS" : "FAILED");
     
     Serial.println("Home Assistant discovery published!");
 }
@@ -434,6 +439,10 @@ void setup() {
     delay(1000); // Give serial time to initialize
     
     Serial.println("\n=== Wio Fish Timer Starting ===");
+
+    // Increase MQTT buffer size to handle Home Assistant discovery JSON
+    // Default is 256 bytes, which is too small for our config payloads
+    mqttClient.setBufferSize(512);
     
     // Initialize Buttons
     pinMode(BTN_RESET, INPUT_PULLUP);
