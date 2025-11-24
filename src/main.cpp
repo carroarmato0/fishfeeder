@@ -1,7 +1,57 @@
 #define LGFX_AUTODETECT
+
 #include <LovyanGFX.hpp>
+#include <rpcWiFi.h>
+#include <PubSubClient.h>
 
 LGFX tft;
+
+// ===== WiFi and MQTT Configuration =====
+// Edit these values for your network
+const char* WIFI_SSID = "";
+const char* WIFI_PASSWORD = "";
+
+const char* MQTT_BROKER = "mqtt.lan";
+const int MQTT_PORT = 1883;
+const char* MQTT_USER = "";
+const char* MQTT_PASSWORD = "";
+
+// MQTT Topics
+const char* MQTT_TOPIC_ELAPSED = "fishtimer/elapsed";
+const char* MQTT_TOPIC_THRESHOLD = "fishtimer/threshold";
+const char* MQTT_TOPIC_FEEDING_TIME = "fishtimer/feeding_time";
+const char* MQTT_TOPIC_SET_THRESHOLD = "fishtimer/set_threshold";
+
+// Home Assistant MQTT Discovery topics
+const char* HA_DISCOVERY_PREFIX = "homeassistant";
+const char* HA_DEVICE_ID = "wio_fishtimer";
+const char* HA_DEVICE_NAME = "Fish Feeding Timer";
+
+// WiFi and MQTT clients
+WiFiClient wifiClient;
+PubSubClient mqttClient(wifiClient);
+
+unsigned long lastMqttPublish = 0;
+const unsigned long MQTT_PUBLISH_INTERVAL = 10000; // 10 seconds
+
+// WiFi connection state
+enum WiFiState {
+    WIFI_IDLE,
+    WIFI_CONNECTING,
+    WIFI_CONNECTED,
+    WIFI_FAILED
+};
+WiFiState wifiState = WIFI_IDLE;
+unsigned long wifiConnectStart = 0;
+const unsigned long WIFI_CONNECT_TIMEOUT = 15000; // 15 seconds total
+
+// MQTT connection state
+bool mqttConnected = false;
+int mqttRetryCount = 0;
+const int MAX_MQTT_RETRIES = 3;
+unsigned long lastMqttAttempt = 0;
+const unsigned long MQTT_RETRY_INTERVAL = 30000; // 30 seconds between retries
+// ===== End Configuration =====
 
 // Constants
 // Constants
@@ -26,6 +76,13 @@ const int BTN_DOWN = WIO_5S_DOWN;
 const int BTN_TEST = WIO_KEY_A;
 
 bool isTestMode = false;
+
+// Forward declarations
+void mqttCallback(char* topic, byte* payload, unsigned int length);
+void connectMQTT();
+void publishHomeAssistantDiscovery();
+
+
 
 void drawFish(int x, int y, uint32_t baseColor) {
     // Black outline for body (slightly larger)
@@ -156,6 +213,13 @@ void updateMainDisplay(unsigned long elapsed) {
     tft.drawString("Since last fed", 160, 210, 2);
 }
 
+void drawConnectionIcons() {
+    // Disabled for now due to blue background artifact issue
+    // TODO: Fix graphics library issue causing blue fill
+    return;
+}
+
+
 void drawMenu() {
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -173,8 +237,203 @@ void drawMenu() {
     tft.drawString("Press Left Button to Exit", 160, 220, 2);
 }
 
+// WiFi and MQTT Functions
+void startWiFiConnection() {
+    Serial.println("Starting WiFi connection...");
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    wifiState = WIFI_CONNECTING;
+    wifiConnectStart = millis();
+}
+
+void checkWiFiConnection() {
+    if (wifiState == WIFI_CONNECTING) {
+        if (WiFi.status() == WL_CONNECTED) {
+            wifiState = WIFI_CONNECTED;
+            Serial.println("\nWiFi connected!");
+            Serial.print("IP address: ");
+            Serial.println(WiFi.localIP());
+            
+            // Setup MQTT now that WiFi is connected
+            mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
+            mqttClient.setCallback(mqttCallback);
+            connectMQTT();
+        } else if (millis() - wifiConnectStart > WIFI_CONNECT_TIMEOUT) {
+            wifiState = WIFI_FAILED;
+            Serial.println("\nWiFi connection timeout - continuing offline");
+        }
+        // Still connecting, do nothing (non-blocking)
+    } else if (wifiState == WIFI_CONNECTED) {
+        // Check if WiFi connection was lost
+        if (WiFi.status() != WL_CONNECTED) {
+            Serial.println("WiFi connection lost! Attempting to reconnect...");
+            wifiState = WIFI_CONNECTING;
+            wifiConnectStart = millis();
+            WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        }
+    } else if (wifiState == WIFI_FAILED) {
+        // Retry WiFi connection every 5 minutes
+        static unsigned long lastWiFiRetry = 0;
+        if (millis() - lastWiFiRetry > 300000) { // 5 minutes
+            Serial.println("Retrying WiFi connection...");
+            lastWiFiRetry = millis();
+            startWiFiConnection();
+        }
+    }
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+    // Handle incoming MQTT messages
+    String message = "";
+    for (unsigned int i = 0; i < length; i++) {
+        message += (char)payload[i];
+    }
+    
+    Serial.print("MQTT message received on ");
+    Serial.print(topic);
+    Serial.print(": ");
+    Serial.println(message);
+    
+    // Handle threshold configuration
+    if (String(topic) == MQTT_TOPIC_SET_THRESHOLD) {
+        int newThreshold = message.toInt();
+        if (newThreshold > 0 && newThreshold <= 365) {
+            warningDays = newThreshold;
+            Serial.print("Threshold updated to: ");
+            Serial.println(warningDays);
+        }
+    }
+}
+
+void connectMQTT() {
+    // Only try if we haven't exceeded retry limit
+    if (mqttRetryCount >= MAX_MQTT_RETRIES) {
+        Serial.println("Max MQTT retries reached - giving up");
+        return;
+    }
+    
+    // Don't retry too frequently
+    unsigned long now = millis();
+    if (now - lastMqttAttempt < MQTT_RETRY_INTERVAL && mqttRetryCount > 0) {
+        return; // Too soon to retry
+    }
+    
+    if (!mqttClient.connected()) {
+        Serial.print("Connecting to MQTT broker...");
+        lastMqttAttempt = now;
+        
+        // Attempt to connect (this can block briefly)
+        if (mqttClient.connect("WioFishTimer", MQTT_USER, MQTT_PASSWORD)) {
+            Serial.println("connected!");
+            mqttConnected = true;
+            mqttRetryCount = 0; // Reset retry count on success
+            
+            // Subscribe to configuration topic
+            mqttClient.subscribe(MQTT_TOPIC_SET_THRESHOLD);
+            Serial.print("Subscribed to: ");
+            Serial.println(MQTT_TOPIC_SET_THRESHOLD);
+            
+            // Publish Home Assistant discovery messages
+            publishHomeAssistantDiscovery();
+        } else {
+            Serial.print("failed, rc=");
+            Serial.println(mqttClient.state());
+            mqttRetryCount++;
+            mqttConnected = false;
+        }
+    }
+}
+
+void publishMQTTStatus(unsigned long elapsed) {
+    if (!mqttClient.connected()) return;
+    
+    // Publish elapsed time (in seconds)
+    unsigned long elapsedSeconds = elapsed / 1000;
+    mqttClient.publish(MQTT_TOPIC_ELAPSED, String(elapsedSeconds).c_str());
+    
+    // Publish threshold
+    mqttClient.publish(MQTT_TOPIC_THRESHOLD, String(warningDays).c_str());
+    
+    // Publish feeding time status
+    mqttClient.publish(MQTT_TOPIC_FEEDING_TIME, isRedState ? "true" : "false");
+    
+    Serial.println("MQTT status published");
+    
+    }
+
+
+void publishHomeAssistantDiscovery() {
+    if (!mqttClient.connected()) return;
+    
+    Serial.println("Publishing Home Assistant discovery messages...");
+    
+    // Availability topic
+    const char* HA_AVAILABILITY_TOPIC = "fishtimer/status";
+    // Publish online status (retain)
+    mqttClient.publish(HA_AVAILABILITY_TOPIC, "online", true);
+    
+    // Discovery message for elapsed time sensor
+    String elapsedConfig = String("{") +
+        "\"name\":\"Fish Timer Elapsed\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_elapsed\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_ELAPSED + "\"," +
+        "\"unit_of_measurement\":\"s\"," +
+        "\"device_class\":\"duration\"," +
+        "\"icon\":\"mdi:timer-outline\"," +
+        "\"availability_topic\":\"" + HA_AVAILABILITY_TOPIC + "\"," +
+        "\"payload_available\":\"online\"," +
+        "\"payload_not_available\":\"offline\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"],\"name\":\"" + HA_DEVICE_NAME + "\",\"model\":\"Wio Terminal\",\"manufacturer\":\"Seeed Studio\"}" +
+    "}";
+    bool ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/elapsed/config").c_str(),
+                       elapsedConfig.c_str(), true);
+    Serial.print("Elapsed discovery publish result: "); Serial.println(ok);
+    
+    // Discovery message for feeding time binary sensor
+    String feedingConfig = String("{") +
+        "\"name\":\"Fish Feeding Time\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_feeding\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_FEEDING_TIME + "\"," +
+        "\"payload_on\":\"true\"," +
+        "\"payload_off\":\"false\"," +
+        "\"device_class\":\"problem\"," +
+        "\"icon\":\"mdi:fishbowl\"," +
+        "\"availability_topic\":\"" + HA_AVAILABILITY_TOPIC + "\"," +
+        "\"payload_available\":\"online\"," +
+        "\"payload_not_available\":\"offline\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    ok = mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/feeding/config").c_str(),
+                       feedingConfig.c_str(), true);
+    
+    // Discovery message for threshold number control
+    String thresholdConfig = String("{") +
+        "\"name\":\"Fish Feeding Threshold\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_threshold\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_THRESHOLD + "\"," +
+        "\"command_topic\":\"" + MQTT_TOPIC_SET_THRESHOLD + "\"," +
+        "\"unit_of_measurement\":\"days\"," +
+        "\"min\":1," +
+        "\"max\":30," +
+        "\"step\":1," +
+        "\"mode\":\"box\"," +
+        "\"icon\":\"mdi:calendar-clock\"," +
+        "\"device\":{" +
+            "\"identifiers\":[\"" + HA_DEVICE_ID + "\"]" +
+        "}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID + "/threshold/config").c_str(),
+                       thresholdConfig.c_str(), true);
+    
+    Serial.println("Home Assistant discovery published!");
+}
+
+
+
 void setup() {
     Serial.begin(115200);
+    delay(1000); // Give serial time to initialize
+    
+    Serial.println("\n=== Wio Fish Timer Starting ===");
     
     // Initialize Buttons
     pinMode(BTN_RESET, INPUT_PULLUP);
@@ -183,22 +442,54 @@ void setup() {
     pinMode(BTN_DOWN, INPUT_PULLUP);
     pinMode(BTN_TEST, INPUT_PULLUP);
 
-    // Initialize LCD
+    // Initialize LCD FIRST - so user sees something immediately
     tft.init();
     tft.setRotation(1); // Landscape (Flipped)
     tft.fillScreen(TFT_GREEN);
     
     lastFedTime = millis();
     
-    // Initial Draw
+    // Draw UI immediately
     drawFish(160, 100, TFT_ORANGE);
     updateMainDisplay(0);
+    drawConnectionIcons(); // Show initial connection status
+    
+    // Start WiFi connection (non-blocking - will complete in loop())
+    startWiFiConnection();
+    
+    Serial.println("Setup complete!");
 }
 
 unsigned long lastUpdate = 0;
 
 void loop() {
     unsigned long currentMillis = millis();
+    
+    // Check WiFi connection status (non-blocking)
+    WiFiState previousState = wifiState;
+    checkWiFiConnection();
+    
+    // Update connection icons if state changed
+    if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
+        drawConnectionIcons();
+        mqttConnected = mqttClient.connected();
+    }
+    
+    // Handle MQTT (only if WiFi is connected)
+    if (wifiState == WIFI_CONNECTED && mqttRetryCount < MAX_MQTT_RETRIES) {
+        if (!mqttClient.connected()) {
+            connectMQTT();
+        } else {
+            mqttClient.loop(); // Process incoming messages only if connected
+        }
+        
+        // Publish status periodically (only if MQTT is connected)
+        if (mqttClient.connected() && currentMillis - lastMqttPublish > MQTT_PUBLISH_INTERVAL) {
+            unsigned long elapsed = currentMillis - lastFedTime;
+            publishMQTTStatus(elapsed);
+            lastMqttPublish = currentMillis;
+        }
+    }
     
     // Handle Menu Toggle
     if (digitalRead(BTN_MENU) == LOW) {
@@ -258,6 +549,7 @@ void loop() {
                 drawFish(160, 100, TFT_ORANGE);
             }
             updateMainDisplay(elapsed);
+            drawConnectionIcons(); // Redraw icons after background change
             while(digitalRead(BTN_TEST) == LOW);
         }
 
