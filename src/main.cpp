@@ -27,15 +27,65 @@ const int BTN_TEST = WIO_KEY_A;
 
 bool isTestMode = false;
 
-void drawFish(int x, int y, uint32_t color) {
-    // Body
-    tft.fillEllipse(x, y, 60, 30, color);
+void drawFish(int x, int y, uint32_t baseColor) {
+    // Black outline for body (slightly larger)
+    tft.fillEllipse(x, y, 63, 33, TFT_BLACK);
+    // Body - Red/Orange base for calico goldfish
+    tft.fillEllipse(x, y, 60, 30, TFT_RED);
+    
+    // Black outline for tail
+    tft.fillTriangle(x - 50, y, x - 80, y - 22, x - 80, y + 22, TFT_BLACK);
     // Tail
-    tft.fillTriangle(x - 50, y, x - 80, y - 20, x - 80, y + 20, color);
-    // Eye
-    tft.fillCircle(x + 30, y - 10, 5, TFT_WHITE);
-    tft.fillCircle(x + 32, y - 10, 2, TFT_BLACK);
+    tft.fillTriangle(x - 50, y, x - 80, y - 20, x - 80, y + 20, TFT_ORANGE);
+    
+    // Calico patches - White and black spots
+    tft.fillCircle(x + 20, y - 5, 15, TFT_WHITE);
+    tft.fillCircle(x - 10, y + 10, 12, TFT_WHITE);
+    tft.fillCircle(x + 5, y - 15, 8, TFT_BLACK);
+    tft.fillCircle(x - 25, y, 10, TFT_BLACK);
+    tft.fillCircle(x - 60, y - 5, 8, TFT_ORANGE);
+    
+    // Eye - larger and more expressive
+    tft.fillCircle(x + 35, y - 10, 6, TFT_WHITE);
+    tft.fillCircle(x + 37, y - 10, 3, TFT_BLACK);
+    
+    // Open mouth (hungry!) - small circle to show "O" shape
+    tft.fillCircle(x + 55, y + 5, 5, TFT_BLACK);
+    tft.fillCircle(x + 55, y + 5, 3, isRedState ? TFT_RED : TFT_GREEN);
 }
+
+void drawBubbles(unsigned long elapsed) {
+    // Use elapsed time to animate bubbles rising
+    // Each bubble rises at different speeds
+    int baseY = 105; // Fish mouth area
+    int baseX = 230; // Further right to avoid fish mouth (x=160 + 70)
+    
+    // Calculate animation offset (wraps around every 3 seconds)
+    int animOffset = (elapsed / 30) % 100;
+    
+    // Draw 3 bubbles of varying sizes at different heights
+    // Bubble 1 - Small
+    int y1 = baseY - animOffset;
+    if (y1 > 0) {
+        tft.fillCircle(baseX, y1, 3, TFT_CYAN);
+        tft.drawCircle(baseX, y1, 3, TFT_BLUE);
+    }
+    
+    // Bubble 2 - Medium (slower)
+    int y2 = baseY - (animOffset * 2 / 3);
+    if (y2 > 0 && y2 < 240) {
+        tft.fillCircle(baseX + 10, y2, 5, TFT_CYAN);
+        tft.drawCircle(baseX + 10, y2, 5, TFT_BLUE);
+    }
+    
+    // Bubble 3 - Large (slowest)
+    int y3 = baseY - (animOffset / 2);
+    if (y3 > 0 && y3 < 240) {
+        tft.fillCircle(baseX + 20, y3, 4, TFT_CYAN);
+        tft.drawCircle(baseX + 20, y3, 4, TFT_BLUE);
+    }
+}
+
 
 void updateMainDisplay(unsigned long elapsed) {
     // Calculate time components
@@ -206,9 +256,20 @@ void loop() {
         }
 
         // Update Display
-        if (currentMillis - lastUpdate > 1000) {
+        if (currentMillis - lastUpdate > 100) { // Update every 100ms for smooth animation
             lastUpdate = currentMillis;
-            updateMainDisplay(elapsed);
+            
+            // Clear bubble area by redrawing background strips (moved right to avoid fish)
+            tft.fillRect(225, 0, 50, 120, isRedState ? TFT_RED : TFT_GREEN);
+            
+            drawBubbles(elapsed);
+            
+            // Update time display every second
+            static unsigned long lastTextUpdate = 0;
+            if (currentMillis - lastTextUpdate > 1000) {
+                lastTextUpdate = currentMillis;
+                updateMainDisplay(elapsed);
+            }
         }
     }
 }
