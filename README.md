@@ -37,6 +37,7 @@ Before uploading, you need to configure your network credentials.
 
 ```cpp
 // ===== WiFi and MQTT Configuration =====
+const bool ENABLE_WIFI = true; // Set to false to disable WiFi/MQTT
 const char* WIFI_SSID = "Your_WiFi_SSID";
 const char* WIFI_PASSWORD = "Your_WiFi_Password";
 

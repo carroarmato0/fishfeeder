@@ -8,6 +8,7 @@ LGFX tft;
 
 // ===== WiFi and MQTT Configuration =====
 // Edit these values for your network
+const bool ENABLE_WIFI = true; // Set to false to disable WiFi/MQTT
 const char* WIFI_SSID = "";
 const char* WIFI_PASSWORD = "";
 
@@ -15,6 +16,10 @@ const char* MQTT_BROKER = "mqtt.lan";
 const int MQTT_PORT = 1883;
 const char* MQTT_USER = "";
 const char* MQTT_PASSWORD = "";
+
+// ... (existing code) ...
+
+
 
 // MQTT Topics
 const char* MQTT_TOPIC_ELAPSED = "fishtimer/elapsed";
@@ -61,7 +66,8 @@ const unsigned long MQTT_RETRY_INTERVAL = 30000; // 30 seconds between retries
 // State
 enum AppState {
     STATE_MAIN,
-    STATE_MENU
+    STATE_MENU,
+    STATE_STATUS
 };
 
 AppState currentState = STATE_MAIN;
@@ -75,6 +81,7 @@ const int BTN_MENU = WIO_KEY_C;
 const int BTN_UP = WIO_5S_UP;
 const int BTN_DOWN = WIO_5S_DOWN;
 const int BTN_TEST = WIO_KEY_A;
+const int BTN_STATUS = WIO_KEY_B;
 
 bool isTestMode = false;
 
@@ -220,6 +227,73 @@ void drawConnectionIcons() {
     return;
 }
 
+
+void drawStatusScreen() {
+    tft.fillScreen(TFT_BLACK);
+    
+    // Title
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("Network Status", 160, 30, 4);
+    
+    // WiFi Status
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("WiFi: ", 160, 80, 4);
+    
+    String wifiStatus = "";
+    uint32_t wifiColor = tft.color565(0, 0, 255); // Red (BGR swapped)
+    if (wifiState == WIFI_CONNECTED) {
+        wifiStatus = "Connected";
+        wifiColor = TFT_MAGENTA; // MAGENTA displays as green on this display
+    } else if (wifiState == WIFI_CONNECTING) {
+        wifiStatus = "Connecting...";
+        wifiColor = tft.color565(0, 255, 255); // Yellow (BGR swapped)
+    } else {
+        wifiStatus = "Disconnected";
+    }
+    
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(wifiColor, TFT_BLACK);
+    tft.drawString(wifiStatus, 160, 80, 4);
+    
+    // MQTT Status
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("MQTT: ", 160, 120, 4);
+    
+    String mqttStatus = "";
+    uint32_t mqttColor = tft.color565(0, 0, 255); // Red (BGR swapped)
+    if (mqttConnected) {
+        mqttStatus = "Connected";
+        mqttColor = TFT_MAGENTA; // MAGENTA displays as green on this display
+    } else if (wifiState == WIFI_CONNECTED && !mqttConnected) {
+        mqttStatus = "Connecting...";
+        mqttColor = tft.color565(0, 255, 255); // Yellow (BGR swapped)
+    } else {
+        mqttStatus = "Disconnected";
+    }
+    
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(mqttColor, TFT_BLACK);
+    tft.drawString(mqttStatus, 160, 120, 4);
+    
+    // IP Address
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    if (wifiState == WIFI_CONNECTED) {
+        tft.drawString("IP: " + WiFi.localIP().toString(), 160, 170, 2);
+    } else {
+        tft.drawString("IP: ---.---.---.---", 160, 170, 2);
+    }
+    
+    // Broker Address
+    tft.drawString("Broker: " + String(MQTT_BROKER), 160, 200, 2);
+    
+    // Exit instruction
+    tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+    tft.drawString("Press any key to exit", 160, 230, 1);
+}
 
 void drawMenu() {
     tft.fillScreen(TFT_BLACK);
@@ -499,9 +573,11 @@ void setup() {
     
     Serial.println("\n=== Wio Fish Timer Starting ===");
 
-    // Increase MQTT buffer size to handle Home Assistant discovery JSON
-    // Default is 256 bytes, which is too small for our config payloads
-    mqttClient.setBufferSize(1024);
+    if (ENABLE_WIFI) {
+        // Increase MQTT buffer size to handle Home Assistant discovery JSON
+        // Default is 256 bytes, which is too small for our config payloads
+        mqttClient.setBufferSize(1024);
+    }
     
     // Initialize Buttons
     pinMode(BTN_RESET, INPUT_PULLUP);
@@ -509,6 +585,7 @@ void setup() {
     pinMode(BTN_UP, INPUT_PULLUP);
     pinMode(BTN_DOWN, INPUT_PULLUP);
     pinMode(BTN_TEST, INPUT_PULLUP);
+    pinMode(BTN_STATUS, INPUT_PULLUP);
 
     // Initialize LCD FIRST - so user sees something immediately
     tft.init();
@@ -520,10 +597,12 @@ void setup() {
     // Draw UI immediately
     drawFish(160, 100, TFT_ORANGE);
     updateMainDisplay(0);
-    drawConnectionIcons(); // Show initial connection status
     
-    // Start WiFi connection (non-blocking - will complete in loop())
-    startWiFiConnection();
+    if (ENABLE_WIFI) {
+        drawConnectionIcons(); // Show initial connection status
+        // Start WiFi connection (non-blocking - will complete in loop())
+        startWiFiConnection();
+    }
     
     Serial.println("Setup complete!");
 }
@@ -535,27 +614,31 @@ void loop() {
     
     // Check WiFi connection status (non-blocking)
     WiFiState previousState = wifiState;
-    checkWiFiConnection();
     
-    // Update connection icons if state changed
-    if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
-        drawConnectionIcons();
-        mqttConnected = mqttClient.connected();
-    }
-    
-    // Handle MQTT (only if WiFi is connected)
-    if (wifiState == WIFI_CONNECTED && mqttRetryCount < MAX_MQTT_RETRIES) {
-        if (!mqttClient.connected()) {
-            connectMQTT();
-        } else {
-            mqttClient.loop(); // Process incoming messages only if connected
+    // Handle WiFi Connection (Non-blocking)
+    if (ENABLE_WIFI) {
+        checkWiFiConnection();
+        
+        // Update connection icons if state changed
+        if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
+            drawConnectionIcons();
+            mqttConnected = mqttClient.connected();
         }
         
-        // Publish status periodically (only if MQTT is connected)
-        if (mqttClient.connected() && currentMillis - lastMqttPublish > MQTT_PUBLISH_INTERVAL) {
-            unsigned long elapsed = currentMillis - lastFedTime;
-            publishMQTTStatus(elapsed);
-            lastMqttPublish = currentMillis;
+        // Handle MQTT (only if WiFi is connected)
+        if (wifiState == WIFI_CONNECTED && mqttRetryCount < MAX_MQTT_RETRIES) {
+            if (!mqttClient.connected()) {
+                connectMQTT();
+            } else {
+                mqttClient.loop(); // Process incoming messages only if connected
+            }
+            
+            // Publish status periodically (only if MQTT is connected)
+            if (mqttClient.connected() && currentMillis - lastMqttPublish > MQTT_PUBLISH_INTERVAL) {
+                unsigned long elapsed = currentMillis - lastFedTime;
+                publishMQTTStatus(elapsed);
+                lastMqttPublish = currentMillis;
+            }
         }
     }
     
@@ -575,6 +658,16 @@ void loop() {
         while(digitalRead(BTN_MENU) == LOW); // Wait for release
     }
 
+    // Handle Status Screen Toggle
+    static unsigned long statusScreenStart = 0;
+    if (digitalRead(BTN_STATUS) == LOW && currentState == STATE_MAIN) {
+        delay(200); // Debounce
+        currentState = STATE_STATUS;
+        statusScreenStart = millis();
+        drawStatusScreen();
+        while(digitalRead(BTN_STATUS) == LOW); // Wait for release
+    }
+
     if (currentState == STATE_MENU) {
         if (digitalRead(BTN_UP) == LOW) {
             delay(150);
@@ -587,6 +680,26 @@ void loop() {
             if (warningDays > 1) warningDays--;
             drawMenu();
             while(digitalRead(BTN_DOWN) == LOW);
+        }
+    } else if (currentState == STATE_STATUS) {
+        // Check for timeout (5 seconds) or any button press
+        if (millis() - statusScreenStart > 5000 || 
+            digitalRead(BTN_MENU) == LOW || 
+            digitalRead(BTN_RESET) == LOW || 
+            digitalRead(BTN_TEST) == LOW || 
+            digitalRead(BTN_UP) == LOW || 
+            digitalRead(BTN_DOWN) == LOW ||
+            digitalRead(BTN_STATUS) == LOW) {
+            
+            currentState = STATE_MAIN;
+            // Redraw Main
+            isRedState = false; // Reset state to force correct background check
+            tft.fillScreen(TFT_GREEN); 
+            drawFish(160, 100, TFT_ORANGE);
+            updateMainDisplay(millis() - lastFedTime);
+            
+            // Debounce if button was pressed
+            delay(200);
         }
     } else {
         // STATE_MAIN
