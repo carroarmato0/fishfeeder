@@ -86,6 +86,42 @@ void drawBubbles(unsigned long elapsed) {
     }
 }
 
+void drawFoodFlakes(unsigned long elapsed) {
+    // Fish food flakes falling down when hungry
+    int baseY = 10; // Top of screen
+    int baseX = 230; // Above fish area
+    
+    // Calculate animation offset (falling down, wraps around every 3 seconds)
+    int animOffset = (elapsed / 30) % 100;
+    
+    // Draw 4 food flakes of varying sizes falling down
+    // Flake 1 - Small brown flake
+    int y1 = baseY + animOffset;
+    if (y1 < 120) {
+        tft.fillRect(baseX - 5, y1, 4, 3, TFT_BROWN);
+        tft.drawRect(baseX - 5, y1, 4, 3, TFT_ORANGE);
+    }
+    
+    // Flake 2 - Medium (slower)
+    int y2 = baseY + (animOffset * 2 / 3);
+    if (y2 < 120) {
+        tft.fillRect(baseX + 10, y2, 5, 4, TFT_ORANGE);
+        tft.drawRect(baseX + 10, y2, 5, 4, TFT_BROWN);
+    }
+    
+    // Flake 3 - Small (fastest)
+    int y3 = baseY + (animOffset * 4 / 3);
+    if (y3 < 120) {
+        tft.fillRect(baseX + 20, y3, 3, 3, TFT_BROWN);
+    }
+    
+    // Flake 4 - Tiny
+    int y4 = baseY + (animOffset / 2);
+    if (y4 < 120) {
+        tft.fillRect(baseX + 5, y4, 3, 2, TFT_ORANGE);
+    }
+}
+
 
 void updateMainDisplay(unsigned long elapsed) {
     // Calculate time components
@@ -259,10 +295,15 @@ void loop() {
         if (currentMillis - lastUpdate > 100) { // Update every 100ms for smooth animation
             lastUpdate = currentMillis;
             
-            // Clear bubble area by redrawing background strips (moved right to avoid fish)
+            // Clear animation area by redrawing background strips
             tft.fillRect(225, 0, 50, 120, isRedState ? TFT_RED : TFT_GREEN);
             
-            drawBubbles(elapsed);
+            // Show food flakes when hungry (red), bubbles when not hungry (green)
+            if (isRedState) {
+                drawFoodFlakes(elapsed);
+            } else {
+                drawBubbles(elapsed);
+            }
             
             // Update time display every second
             static unsigned long lastTextUpdate = 0;
