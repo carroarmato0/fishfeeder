@@ -134,8 +134,28 @@ const char* getPresetName(FeedingPreset preset) {
 String getPresetMenuString(FeedingPreset preset) {
     unsigned long hours = getPresetHours(preset);
     if (preset == PRESET_CUSTOM) {
-        return String(customThresholdDays) + " Days";
+        unsigned long days = thresholdHours / 24;
+        unsigned long remainingHours = thresholdHours % 24;
+        String customStr = "";
+
+        if (days > 0) {
+            customStr += String(days) + (days == 1 ? " Day" : " Days");
+        }
+        if (remainingHours > 0) {
+            if (days > 0) {
+                customStr += " and ";
+            }
+            customStr += String(remainingHours) + (remainingHours == 1 ? " Hour" : " Hours");
+        }
+
+        // Handle edge case if customStr is still empty (e.g., thresholdHours was 0)
+        // This should ideally not happen with current minimum threshold.
+        if (customStr == "") {
+            return "0 Hours";
+        }
+        return customStr;
     }
+
     if (hours < 48) {
         return String(hours) + " Hours";
     } else {
@@ -446,42 +466,50 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     Serial.println(message);
 
     String topicStr = String(topic);
+    bool settingsChanged = false;
 
-    // Handle threshold configuration (for custom values)
+    // Handle threshold configuration (for custom values from HA)
     if (topicStr == MQTT_TOPIC_SET_THRESHOLD) {
-        int newThreshold = message.toInt();
-        if (newThreshold > 0) {
-            // If value is small (<= 30), assume it's in days. Otherwise, hours.
-            if (newThreshold <= 30) {
-                customThresholdDays = newThreshold;
-                thresholdHours = newThreshold * 24;
-            } else {
-                thresholdHours = newThreshold;
-                customThresholdDays = newThreshold / 24; // Update days for consistency
-            }
+        int newThresholdInHours = message.toInt();
+        if (newThresholdInHours > 0) {
+            // This topic always receives hours from HA.
+            thresholdHours = newThresholdInHours;
+            // Round up to the nearest day for the device's menu display.
+            customThresholdDays = (newThresholdInHours + 23) / 24;
+
             currentPreset = PRESET_CUSTOM; // Switch to custom mode
 
-            Serial.print("Threshold updated to: ");
+            Serial.print("Threshold updated via MQTT to: ");
             Serial.print(thresholdHours);
             Serial.println(" hours");
+            settingsChanged = true;
         }
     }
 
     // Handle preset selection from HA dropdown
     if (topicStr == MQTT_TOPIC_SET_PRESET) {
+        bool presetUpdated = true;
         if (message == getPresetName(PRESET_TWICE_DAILY)) currentPreset = PRESET_TWICE_DAILY;
         else if (message == getPresetName(PRESET_DAILY)) currentPreset = PRESET_DAILY;
         else if (message == getPresetName(PRESET_EVERY_OTHER_DAY)) currentPreset = PRESET_EVERY_OTHER_DAY;
         else if (message == getPresetName(PRESET_TWICE_WEEKLY)) currentPreset = PRESET_TWICE_WEEKLY;
         else if (message == getPresetName(PRESET_WEEKLY)) currentPreset = PRESET_WEEKLY;
         else if (message == getPresetName(PRESET_CUSTOM)) currentPreset = PRESET_CUSTOM;
+        else presetUpdated = false;
 
-        thresholdHours = getPresetHours(currentPreset);
-        Serial.print("Preset updated to: ");
-        Serial.println(getPresetName(currentPreset));
+        if (presetUpdated) {
+            thresholdHours = getPresetHours(currentPreset);
+            Serial.print("Preset updated to: ");
+            Serial.println(getPresetName(currentPreset));
+            settingsChanged = true;
+        }
+    }
+
+    // If settings were changed via MQTT and menu is open, redraw it
+    if (settingsChanged && currentState == STATE_MENU) {
+        drawMenu();
     }
 }
-
 void connectMQTT() {
     // Reset retry count periodically (every 5 minutes) to allow reconnection
     static unsigned long lastRetryReset = 0;
