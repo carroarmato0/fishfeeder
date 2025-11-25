@@ -501,86 +501,102 @@ void drawConnectionIcons() {
 }
 
 
-void drawStatusScreen() {
+void drawStatusScreenStatic() {
     tft.fillScreen(TFT_BLACK);
 
     // Title
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("Network Status", 160, 30, 4);
+    tft.drawString("Network Status", 160, 20, 4);
 
-    // Left align labels and values
+    // Left align labels
     int labelX = 20;
-    int valueX = 100;
-    int startY = 70;
-    int gapY = 40;
-
-    // WiFi Status
+    
     tft.setTextDatum(ML_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("WiFi:", labelX, startY, 4);
+    
+    // Network Section
+    tft.drawString("WiFi:", labelX, 50, 4);
+    tft.drawString("IP:", labelX, 75, 2);
+    tft.drawString("Signal:", labelX, 95, 2);
 
+    // Services Section
+    tft.drawString("MQTT:", labelX, 125, 4);
+    tft.drawString("Broker:", labelX, 150, 2);
+    tft.drawString("NTP:", labelX, 180, 4);
+
+    // Exit instruction
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+    tft.drawString("Press any key to exit", 160, 220, 1);
+}
+
+void drawStatusScreenDynamic() {
+    int valueX = 100;
+    
+    tft.setTextDatum(ML_DATUM);
+
+    // WiFi Status (Font 4)
     String wifiStatus = "";
     uint32_t wifiColor = TFT_RED; 
     if (wifiState == WIFI_CONNECTED) {
-        wifiStatus = "Connected";
-        wifiColor = TFT_MAGENTA; // MAGENTA displays as green on this display
+        wifiStatus = "Connected   "; 
+        wifiColor = TFT_GREEN; 
     } else if (wifiState == WIFI_CONNECTING) {
         wifiStatus = "Connecting...";
-        wifiColor = tft.color565(255, 255, 0); // Yellow
+        wifiColor = TFT_YELLOW; 
     } else {
         wifiStatus = "Disconnected";
     }
-
     tft.setTextColor(wifiColor, TFT_BLACK);
-    tft.drawString(wifiStatus, valueX, startY, 4);
+    tft.drawString(wifiStatus, valueX, 50, 4);
 
-    // MQTT Status
+    // IP Address (Font 2)
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("MQTT:", labelX, startY + gapY, 4);
+    String ipStr = "---.---.---.---    ";
+    if (wifiState == WIFI_CONNECTED) {
+        ipStr = WiFi.localIP().toString() + "   ";
+    }
+    tft.drawString(ipStr, valueX, 75, 2);
 
+    // Signal Strength (Font 2)
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    String rssiStr = "--- dBm    ";
+    if (wifiState == WIFI_CONNECTED) {
+        rssiStr = String(WiFi.RSSI()) + " dBm   ";
+    }
+    tft.drawString(rssiStr, valueX, 95, 2);
+
+    // MQTT Status (Font 4)
     String mqttStatus = "";
     uint32_t mqttColor = TFT_RED;
     if (mqttConnected) {
-        mqttStatus = "Connected";
-        mqttColor = TFT_MAGENTA; 
+        mqttStatus = "Connected   ";
+        mqttColor = TFT_GREEN; 
     } else if (wifiState == WIFI_CONNECTED && !mqttConnected) {
         mqttStatus = "Connecting...";
-        mqttColor = tft.color565(255, 255, 0); // Yellow
+        mqttColor = TFT_YELLOW; 
     } else {
         mqttStatus = "Disconnected";
     }
-
     tft.setTextColor(mqttColor, TFT_BLACK);
-    tft.drawString(mqttStatus, valueX, startY + gapY, 4);
+    tft.drawString(mqttStatus, valueX, 125, 4);
 
-    // NTP Status
+    // Broker Address (Font 2)
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("NTP:", labelX, startY + gapY * 2, 4);
+    tft.drawString(String(MQTT_BROKER) + "   ", valueX, 150, 2);
 
+    // NTP Status (Font 4)
     String ntpStatus = "";
     uint32_t ntpColor = TFT_RED;
     if (ntpSynced) {
-        ntpStatus = "Synced";
-        ntpColor = TFT_MAGENTA;
+        ntpStatus = "Synced    ";
+        ntpColor = TFT_GREEN;
     } else {
         ntpStatus = "Not Synced";
     }
     tft.setTextColor(ntpColor, TFT_BLACK);
-    tft.drawString(ntpStatus, valueX, startY + gapY * 2, 4);
-
-    // IP Address
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    if (wifiState == WIFI_CONNECTED) {
-        tft.drawString("IP: " + WiFi.localIP().toString(), 160, 200, 2);
-    } else {
-        tft.drawString("IP: ---.---.---.---", 160, 200, 2);
-    }
-
-    // Exit instruction
-    tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    tft.drawString("Press any key to exit", 160, 230, 1);
+    tft.drawString(ntpStatus, valueX, 180, 4);
 }
 
 void drawMenu() {
@@ -1070,7 +1086,8 @@ void loop() {
         delay(200); // Debounce
         currentState = STATE_STATUS;
         statusScreenStart = millis();
-        drawStatusScreen();
+        drawStatusScreenStatic(); // Draw static elements once
+        drawStatusScreenDynamic(); // Draw initial values
         while(digitalRead(BTN_STATUS) == LOW); // Wait for release
     }
 
@@ -1135,7 +1152,7 @@ void loop() {
         // Update status screen every second
         static unsigned long lastStatusUpdate = 0;
         if (millis() - lastStatusUpdate > 1000) {
-            drawStatusScreen();
+            drawStatusScreenDynamic(); // Only update dynamic values
             lastStatusUpdate = millis();
         }
 
