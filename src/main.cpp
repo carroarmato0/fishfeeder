@@ -34,13 +34,37 @@ const FeedingPreset DEFAULT_FEEDING_PRESET = PRESET_TWICE_DAILY;
 
 // Default number of days to use *only* if PRESET_CUSTOM is the default schedule.
 const unsigned long DEFAULT_CUSTOM_DAYS = 7;
+ 
+#ifndef WIFI_SSID
+#define WIFI_SSID ""
+#endif
 
-const char* WIFI_SSID = "";
-const char* WIFI_PASSWORD = "";
-const char* MQTT_BROKER = "mqtt.lan";
-const int MQTT_PORT = 1883;
-const char* MQTT_USER = "";
-const char* MQTT_PASSWORD = "";
+#ifndef WIFI_PASSWORD
+#define WIFI_PASSWORD ""
+#endif
+
+#ifndef MQTT_BROKER
+#define MQTT_BROKER "mqtt.lan"
+#endif
+
+#ifndef MQTT_PORT
+#define MQTT_PORT 1883
+#endif
+
+#ifndef MQTT_USER
+#define MQTT_USER ""
+#endif
+
+#ifndef MQTT_PASSWORD
+#define MQTT_PASSWORD ""
+#endif
+
+const char* WIFI_SSID_CONST = WIFI_SSID;
+const char* WIFI_PASSWORD_CONST = WIFI_PASSWORD;
+const char* MQTT_BROKER_CONST = MQTT_BROKER;
+const int MQTT_PORT_CONST = MQTT_PORT;
+const char* MQTT_USER_CONST = MQTT_USER;
+const char* MQTT_PASSWORD_CONST = MQTT_PASSWORD;
 
 // MQTT Topics
 const char* MQTT_TOPIC_ELAPSED = "fishtimer/elapsed";

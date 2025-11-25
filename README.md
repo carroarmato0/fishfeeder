@@ -47,8 +47,8 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
    - The device works perfectly offline as a standalone timer
    - To enable WiFi/MQTT integration:
      - **IMPORTANT**: Start your MQTT broker BEFORE enabling WiFi
-     - Change `ENABLE_WIFI` to `true` in `src/main.cpp` (line 11)
-     - Configure your WiFi credentials and MQTT broker address
+     - Change `ENABLE_WIFI` to `true` in `src/main.cpp`
+     - Create and configure `secrets.ini` (see Configuration below)
      - Upload the code
    
    > **⚠️ Known Limitation**: The PubSubClient library blocks for several minutes when trying to connect to an unavailable MQTT broker. Always ensure your broker is running before enabling WiFi, or the device will freeze ~30 seconds after boot.
@@ -57,22 +57,23 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
 
 Before uploading, you need to configure your network credentials.
 
-1. Open `src/main.cpp`.
-2. Locate the **Configuration** section at the top of the file:
+Before uploading, you need to configure your network credentials using a `secrets.ini` file. This file is git-ignored to keep your credentials safe.
 
-```cpp
-// ===== WiFi and MQTT Configuration =====
-const bool ENABLE_WIFI = true; // Set to false to disable WiFi/MQTT
-const char* WIFI_SSID = "Your_WiFi_SSID";
-const char* WIFI_PASSWORD = "Your_WiFi_Password";
+1.  Create a new file named `secrets.ini` in the root of the project (next to `platformio.ini`).
+2.  Add your credentials in the following format:
 
-const char* MQTT_BROKER = "mqtt.lan"; // IP or Hostname of your MQTT Broker
-const int MQTT_PORT = 1883;
-const char* MQTT_USER = "your_mqtt_user";
-const char* MQTT_PASSWORD = "your_mqtt_password";
+```ini
+[env:seeed_wio_terminal]
+build_flags =
+    '-DWIFI_SSID="Your_WiFi_SSID"'
+    '-DWIFI_PASSWORD="Your_WiFi_Password"'
+    '-DMQTT_BROKER="mqtt.lan"'
+    '-DMQTT_PORT=1883'
+    '-DMQTT_USER="your_mqtt_user"'
+    '-DMQTT_PASSWORD="your_mqtt_password"'
 ```
 
-3. Update these values to match your environment.
+3.  Save the file. PlatformIO will automatically load these values during the build process.
 
 ## 🚀 How to Build & Upload
 
