@@ -30,7 +30,7 @@ const bool ENABLE_WIFI = true; // Set to true to enable WiFi/MQTT (requires runn
 // Default preset schedule. Options:
 // PRESET_TWICE_DAILY, PRESET_DAILY, PRESET_EVERY_OTHER_DAY,
 // PRESET_TWICE_WEEKLY, PRESET_WEEKLY, PRESET_CUSTOM
-const FeedingPreset DEFAULT_FEEDING_PRESET = PRESET_WEEKLY;
+const FeedingPreset DEFAULT_FEEDING_PRESET = PRESET_TWICE_DAILY;
 
 // Default number of days to use *only* if PRESET_CUSTOM is the default schedule.
 const unsigned long DEFAULT_CUSTOM_DAYS = 7;
