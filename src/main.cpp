@@ -105,6 +105,8 @@ AppState currentState = STATE_MAIN;
 unsigned long lastFedTime = 0; // Keep for animations
 DateTime lastFedDateTime; // For scheduling
 bool isRedState = false;
+bool ntpSynced = false;
+DateTime lastNtpSyncTime;
 
 // Buttons
 const int BTN_RESET = WIO_5S_PRESS;
@@ -196,6 +198,8 @@ void syncRTC() {
             // This prevents setting the clock to 1970 or other garbage values
             if (epoch > 1735689600) {
                 rtc.adjust(DateTime(epoch)); 
+                ntpSynced = true;
+                lastNtpSyncTime = rtc.now();
                 Serial.print("RTC synced with NTP. Epoch: ");
                 Serial.println(epoch);
 
@@ -505,59 +509,74 @@ void drawStatusScreen() {
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("Network Status", 160, 30, 4);
 
+    // Left align labels and values
+    int labelX = 20;
+    int valueX = 100;
+    int startY = 70;
+    int gapY = 40;
+
     // WiFi Status
-    tft.setTextDatum(MR_DATUM);
+    tft.setTextDatum(ML_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("WiFi: ", 160, 80, 4);
+    tft.drawString("WiFi:", labelX, startY, 4);
 
     String wifiStatus = "";
-    uint32_t wifiColor = tft.color565(0, 0, 255); // Red (BGR swapped)
+    uint32_t wifiColor = TFT_RED; 
     if (wifiState == WIFI_CONNECTED) {
         wifiStatus = "Connected";
         wifiColor = TFT_MAGENTA; // MAGENTA displays as green on this display
     } else if (wifiState == WIFI_CONNECTING) {
         wifiStatus = "Connecting...";
-        wifiColor = tft.color565(255, 255, 0); // Explicit yellow RGB
+        wifiColor = tft.color565(255, 255, 0); // Yellow
     } else {
         wifiStatus = "Disconnected";
     }
 
-    tft.setTextDatum(ML_DATUM);
     tft.setTextColor(wifiColor, TFT_BLACK);
-    tft.drawString(wifiStatus, 160, 80, 4);
+    tft.drawString(wifiStatus, valueX, startY, 4);
 
     // MQTT Status
-    tft.setTextDatum(MR_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("MQTT: ", 160, 120, 4);
+    tft.drawString("MQTT:", labelX, startY + gapY, 4);
 
     String mqttStatus = "";
-    uint32_t mqttColor = tft.color565(0, 0, 255); // Red (BGR swapped)
+    uint32_t mqttColor = TFT_RED;
     if (mqttConnected) {
         mqttStatus = "Connected";
-        mqttColor = TFT_MAGENTA; // MAGENTA displays as green on this display
+        mqttColor = TFT_MAGENTA; 
     } else if (wifiState == WIFI_CONNECTED && !mqttConnected) {
         mqttStatus = "Connecting...";
-        mqttColor = tft.color565(255, 255, 0); // Explicit yellow RGB
+        mqttColor = tft.color565(255, 255, 0); // Yellow
     } else {
         mqttStatus = "Disconnected";
     }
 
-    tft.setTextDatum(ML_DATUM);
     tft.setTextColor(mqttColor, TFT_BLACK);
-    tft.drawString(mqttStatus, 160, 120, 4);
+    tft.drawString(mqttStatus, valueX, startY + gapY, 4);
+
+    // NTP Status
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("NTP:", labelX, startY + gapY * 2, 4);
+
+    String ntpStatus = "";
+    uint32_t ntpColor = TFT_RED;
+    if (ntpSynced) {
+        ntpStatus = "Synced";
+        ntpColor = TFT_MAGENTA;
+    } else {
+        ntpStatus = "Not Synced";
+    }
+    tft.setTextColor(ntpColor, TFT_BLACK);
+    tft.drawString(ntpStatus, valueX, startY + gapY * 2, 4);
 
     // IP Address
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     if (wifiState == WIFI_CONNECTED) {
-        tft.drawString("IP: " + WiFi.localIP().toString(), 160, 170, 2);
+        tft.drawString("IP: " + WiFi.localIP().toString(), 160, 200, 2);
     } else {
-        tft.drawString("IP: ---.---.---.---", 160, 170, 2);
+        tft.drawString("IP: ---.---.---.---", 160, 200, 2);
     }
-
-    // Broker Address
-    tft.drawString("Broker: " + String(MQTT_BROKER), 160, 200, 2);
 
     // Exit instruction
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
@@ -1113,8 +1132,15 @@ void loop() {
             while(digitalRead(BTN_RESET) == LOW); // Wait for release
         }
     } else if (currentState == STATE_STATUS) {
-        // Check for timeout (5 seconds) or any button press
-        if (millis() - statusScreenStart > 5000 ||
+        // Update status screen every second
+        static unsigned long lastStatusUpdate = 0;
+        if (millis() - lastStatusUpdate > 1000) {
+            drawStatusScreen();
+            lastStatusUpdate = millis();
+        }
+
+        // Check for timeout (30 seconds) or any button press
+        if (millis() - statusScreenStart > 30000 ||
             digitalRead(BTN_MENU) == LOW ||
             digitalRead(BTN_RESET) == LOW ||
             digitalRead(BTN_TEST) == LOW ||
