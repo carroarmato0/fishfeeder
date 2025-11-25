@@ -3,8 +3,14 @@
 #include <LovyanGFX.hpp>
 #include <rpcWiFi.h>
 #include <PubSubClient.h>
+#include <RTC_SAMD51.h>
+#include <NTPClient.h>
+#include <WiFiUdp.h>
 
 LGFX tft;
+RTC_SAMD51 rtc;
+WiFiUDP ntpUDP;
+NTPClient timeClient(ntpUDP);
 
 // Presets for feeding schedules
 enum FeedingPreset {
@@ -31,7 +37,6 @@ const unsigned long DEFAULT_CUSTOM_DAYS = 7;
 
 const char* WIFI_SSID = "";
 const char* WIFI_PASSWORD = "";
-
 const char* MQTT_BROKER = "mqtt.lan";
 const int MQTT_PORT = 1883;
 const char* MQTT_USER = "";
@@ -45,6 +50,7 @@ const char* MQTT_TOPIC_SET_THRESHOLD = "fishtimer/set_threshold";
 const char* MQTT_TOPIC_PRESET_STATE = "fishtimer/preset";
 const char* MQTT_TOPIC_SET_PRESET = "fishtimer/set_preset";
 const char* MQTT_TOPIC_DIAGNOSTICS = "fishtimer/diagnostics";
+const char* MQTT_TOPIC_NEXT_FEEDING = "fishtimer/next_feeding";
 
 // Home Assistant MQTT Discovery topics
 const char* HA_DISCOVERY_PREFIX = "homeassistant";
@@ -95,7 +101,9 @@ unsigned long thresholdHours;
 unsigned long customThresholdDays;
 
 AppState currentState = STATE_MAIN;
-unsigned long lastFedTime = 0;
+
+unsigned long lastFedTime = 0; // Keep for animations
+DateTime lastFedDateTime; // For scheduling
 bool isRedState = false;
 
 // Buttons
@@ -175,6 +183,145 @@ String getPresetMenuString(FeedingPreset preset) {
     }
 }
 
+
+
+
+void syncRTC() {
+    if (wifiState == WIFI_CONNECTED) {
+        // Try to update NTP
+        if (timeClient.update()) {
+            unsigned long epoch = timeClient.getEpochTime();
+            
+            // Validate epoch: Must be after Jan 1, 2025 (approx 1735689600)
+            // This prevents setting the clock to 1970 or other garbage values
+            if (epoch > 1735689600) {
+                rtc.adjust(DateTime(epoch)); 
+                Serial.print("RTC synced with NTP. Epoch: ");
+                Serial.println(epoch);
+
+                // If lastFedDateTime is invalid (e.g. year 2000 from boot), update it to now
+                if (lastFedDateTime.year() < 2025) {
+                    lastFedDateTime = rtc.now();
+                    Serial.println("Updated invalid lastFedDateTime to current time");
+                }
+            } else {
+                Serial.print("NTP received invalid epoch (too old): ");
+                Serial.println(epoch);
+            }
+        } else {
+            Serial.println("NTP update failed (no response)");
+        }
+    }
+}
+
+DateTime getNextFeedingTime() {
+    DateTime now = rtc.now();
+    DateTime nextFeed;
+    
+    // If RTC is not valid (e.g. year 2000), return a dummy far future or handle it.
+    if (now.year() < 2024) {
+        // Not synced yet, fallback to relative
+        return lastFedDateTime + TimeSpan(thresholdHours * 3600);
+    }
+
+    switch(currentPreset) {
+        case PRESET_TWICE_DAILY: // 9:00 and 18:00
+            if (now.hour() < 9) {
+                nextFeed = DateTime(now.year(), now.month(), now.day(), 9, 0, 0);
+            } else if (now.hour() < 18) {
+                nextFeed = DateTime(now.year(), now.month(), now.day(), 18, 0, 0);
+            } else {
+                DateTime tomorrow = now + TimeSpan(1, 0, 0, 0);
+                nextFeed = DateTime(tomorrow.year(), tomorrow.month(), tomorrow.day(), 9, 0, 0);
+            }
+            break;
+            
+        case PRESET_DAILY: // 9:00
+            if (now.hour() < 9) {
+                nextFeed = DateTime(now.year(), now.month(), now.day(), 9, 0, 0);
+            } else {
+                DateTime tomorrow = now + TimeSpan(1, 0, 0, 0);
+                nextFeed = DateTime(tomorrow.year(), tomorrow.month(), tomorrow.day(), 9, 0, 0);
+            }
+            break;
+            
+        case PRESET_EVERY_OTHER_DAY: // 9:00 every 2 days
+            // We need a reference point. Let's say epoch day 0.
+            // But simpler: if last fed was today, next is day+2.
+            // If last fed was yesterday, next is tomorrow.
+            // Actually, "Every Other Day" usually means 48h interval but aligned to morning.
+            // Let's assume we want to feed at 9:00.
+            // If we fed today, next is day+2 9:00.
+            {
+                DateTime today9am(now.year(), now.month(), now.day(), 9, 0, 0);
+                // If we haven't fed today (lastFed < today9am) and it's past 9am, we are late?
+                // Or just: Next feeding is LastFed + 48h, but snapped to 9am?
+                // Let's use the user's "implied" logic: "feeding them during the day".
+                // Let's stick to: Next feeding is at 9:00 on (LastFedDay + 2).
+                DateTime lastDate = lastFedDateTime;
+                DateTime nextDate = lastDate + TimeSpan(2, 0, 0, 0);
+                nextFeed = DateTime(nextDate.year(), nextDate.month(), nextDate.day(), 9, 0, 0);
+                
+                // If that time is already passed (e.g. we forgot), it should be "Due".
+                // If we reset just now, next is +2 days.
+            }
+            break;
+            
+        case PRESET_TWICE_WEEKLY: // Mon, Thu 9:00
+            // Find next Mon or Thu
+            {
+                // 0=Sun, 1=Mon, ... 4=Thu
+                uint8_t day = now.dayOfTheWeek();
+                int daysToAdd = 0;
+                
+                // If today is Mon (1)
+                if (day == 1) {
+                    if (now.hour() < 9) daysToAdd = 0; // Today 9am
+                    else daysToAdd = 3; // Thu (1+3=4)
+                }
+                // If today is Tue (2) -> Thu (4) -> +2
+                else if (day == 2) daysToAdd = 2;
+                // If today is Wed (3) -> Thu (4) -> +1
+                else if (day == 3) daysToAdd = 1;
+                // If today is Thu (4)
+                else if (day == 4) {
+                    if (now.hour() < 9) daysToAdd = 0;
+                    else daysToAdd = 4; // Mon (4+4=8 -> 1)
+                }
+                // Fri(5) -> Mon(1) -> +3
+                else if (day == 5) daysToAdd = 3;
+                // Sat(6) -> Mon(1) -> +2
+                else if (day == 6) daysToAdd = 2;
+                // Sun(0) -> Mon(1) -> +1
+                else if (day == 0) daysToAdd = 1;
+                
+                DateTime target = now + TimeSpan(daysToAdd, 0, 0, 0);
+                nextFeed = DateTime(target.year(), target.month(), target.day(), 9, 0, 0);
+            }
+            break;
+            
+        case PRESET_WEEKLY: // Mon 9:00
+            {
+                uint8_t day = now.dayOfTheWeek();
+                int daysToAdd = 0;
+                if (day == 1 && now.hour() < 9) {
+                    daysToAdd = 0;
+                } else {
+                    daysToAdd = (8 - day) % 7;
+                    if (daysToAdd == 0) daysToAdd = 7;
+                }
+                DateTime target = now + TimeSpan(daysToAdd, 0, 0, 0);
+                nextFeed = DateTime(target.year(), target.month(), target.day(), 9, 0, 0);
+            }
+            break;
+            
+        case PRESET_CUSTOM:
+        default:
+            nextFeed = lastFedDateTime + TimeSpan(thresholdHours * 3600);
+            break;
+    }
+    return nextFeed;
+}
 
 // Forward declarations
 void mqttCallback(char* topic, byte* payload, unsigned int length);
@@ -280,41 +427,67 @@ void drawFoodFlakes(unsigned long elapsed) {
 
 
 void updateMainDisplay(unsigned long elapsed) {
-    // Calculate time components
-    unsigned long seconds = elapsed / 1000;
-    unsigned long minutes = seconds / 60;
-    unsigned long hours = minutes / 60;
-    unsigned long days = hours / 24;
+    DateTime now = rtc.now();
+    DateTime nextFeed = getNextFeedingTime();
 
-    seconds %= 60;
-    minutes %= 60;
-    hours %= 24;
-
-    String timeStr = "";
-    // For shorter intervals, show more detail (h/m/s). For longer, show d/h/m.
-    if (thresholdHours >= 48) {
-        if (days > 0) {
-            timeStr = String(days) + "d, " + String(hours) + "h, " + String(minutes) + "m";
-        } else {
-            timeStr = String(hours) + "h, " + String(minutes) + "m, " + String(seconds) + "s";
-        }
-    } else {
-        if (hours > 0) {
-            timeStr = String(hours) + "h, " + String(minutes) + "m, " + String(seconds) + "s";
-        } else {
-            timeStr = String(minutes) + "m, " + String(seconds) + "s";
-        }
-    }
-    timeStr += " ago";
-
-    // Center text
     tft.setTextDatum(MC_DATUM);
     tft.setTextPadding(320);
-    tft.setTextColor(TFT_BLACK, isRedState ? TFT_RED : TFT_GREEN);
-    tft.drawString(timeStr, 160, 180, 4); // Font 4
-    tft.setTextPadding(0);
 
-    tft.drawString("Since last fed", 160, 210, 2);
+    if (isRedState) {
+        tft.setTextColor(TFT_WHITE, TFT_RED);
+        tft.drawString("FEEDING DUE!", 160, 180, 4);
+
+        // Show how long overdue
+        // Check if now > nextFeed to avoid negative timespan issues if clock jumps back
+        if (now >= nextFeed) {
+            TimeSpan overdue = now - nextFeed;
+            String overdueStr = "Overdue: " + String(overdue.days() * 24 + overdue.hours()) + "h " + String(overdue.minutes()) + "m";
+            tft.drawString(overdueStr, 160, 210, 2);
+        } else {
+             tft.drawString("Overdue", 160, 210, 2);
+        }
+    } else {
+        tft.setTextColor(TFT_BLACK, TFT_GREEN);
+
+        // Show next feeding time
+        String timeStr = "Next: ";
+        
+        // Check if today, tomorrow, or later
+        // Use simple day comparison (works within same month/year)
+        // For correct date logic across months, we should compare dates.
+        DateTime today(now.year(), now.month(), now.day(), 0, 0, 0);
+        DateTime feedDay(nextFeed.year(), nextFeed.month(), nextFeed.day(), 0, 0, 0);
+        
+        TimeSpan diff = feedDay - today;
+        int daysDiff = diff.days();
+
+        if (daysDiff == 0) {
+            timeStr += "Today ";
+        } else if (daysDiff == 1) {
+            timeStr += "Tmrw ";
+        } else {
+            const char* days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+            timeStr += String(days[nextFeed.dayOfTheWeek()]) + " ";
+        }
+
+        char buf[10];
+        sprintf(buf, "%02d:%02d", nextFeed.hour(), nextFeed.minute());
+        timeStr += String(buf);
+
+        tft.drawString(timeStr, 160, 180, 4);
+
+        // Show time until
+        if (nextFeed > now) {
+            TimeSpan remaining = nextFeed - now;
+            String remainStr = "in ";
+            if (remaining.days() > 0) remainStr += String(remaining.days()) + "d ";
+            remainStr += String(remaining.hours()) + "h " + String(remaining.minutes()) + "m";
+            tft.drawString(remainStr, 160, 210, 2);
+        } else {
+             tft.drawString("Soon...", 160, 210, 2);
+        }
+    }
+    tft.setTextPadding(0);
 }
 
 void drawConnectionIcons() {
@@ -585,6 +758,12 @@ void publishMQTTStatus(unsigned long elapsed) {
     // Publish feeding time status
     mqttClient.publish(MQTT_TOPIC_FEEDING_TIME, isRedState ? "true" : "false");
 
+    // Publish next feeding time
+    DateTime nextFeed = getNextFeedingTime();
+    char buf[30];
+    sprintf(buf, "%04d-%02d-%02dT%02d:%02d:%02dZ", nextFeed.year(), nextFeed.month(), nextFeed.day(), nextFeed.hour(), nextFeed.minute(), nextFeed.second());
+    mqttClient.publish(MQTT_TOPIC_NEXT_FEEDING, buf);
+
     // Publish diagnostics
     String diagJson = String("{") +
         "\"rssi\":" + String(WiFi.RSSI()) + "," +
@@ -640,6 +819,21 @@ void publishHomeAssistantDiscovery() {
     "}";
     mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/feeding/config").c_str(),
                        feedingConfig.c_str(), true);
+
+    // Discovery message for next feeding time sensor
+    String nextFeedConfig = String("{") +
+        "\"name\":\"Next Feeding\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_next_feeding\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_NEXT_FEEDING + "\"," +
+        "\"device_class\":\"timestamp\"," +
+        "\"icon\":\"mdi:calendar-clock\"," +
+        "\"availability_topic\":\"" + HA_AVAILABILITY_TOPIC + "\"," +
+        "\"payload_available\":\"online\"," +
+        "\"payload_not_available\":\"offline\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/next_feeding/config").c_str(),
+                       nextFeedConfig.c_str(), true);
 
     // Discovery message for preset select dropdown
     String presetSelectConfig = String("{") +
@@ -740,10 +934,15 @@ void setup() {
 
     Serial.println("\n=== Wio Fish Timer Starting ===");
 
+    rtc.begin();
+
     // Initialize schedule from default constants
     currentPreset = DEFAULT_FEEDING_PRESET;
     customThresholdDays = DEFAULT_CUSTOM_DAYS; // Set this first
     thresholdHours = getPresetHours(currentPreset); // Now this works even if default is custom
+
+    // Initialize lastFedDateTime
+    lastFedDateTime = rtc.now();
 
     // If the chosen default was NOT custom, it makes more sense for the custom
     // setting to start from a value related to that default.
@@ -753,6 +952,7 @@ void setup() {
     }
 
     if (ENABLE_WIFI) {
+        timeClient.begin();
         // Increase MQTT buffer size to handle Home Assistant discovery JSON
         // Default is 256 bytes, which is too small for our config payloads
         mqttClient.setBufferSize(1024);
@@ -798,6 +998,13 @@ void loop() {
     // Handle WiFi Connection (Non-blocking)
     if (ENABLE_WIFI) {
         checkWiFiConnection();
+        
+        // Sync RTC periodically (every hour)
+        static unsigned long lastRTCSync = 0;
+        if (wifiState == WIFI_CONNECTED && (currentMillis - lastRTCSync > 3600000 || lastRTCSync == 0)) {
+            syncRTC();
+            lastRTCSync = currentMillis;
+        }
 
         // Update connection icons if state changed
         if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
@@ -964,6 +1171,7 @@ void loop() {
             delay(50);
             if (digitalRead(BTN_RESET) == LOW) {
                 lastFedTime = currentMillis;
+                lastFedDateTime = rtc.now(); // Update RTC time
                 isRedState = false;
                 tft.fillScreen(TFT_GREEN);
                 drawFish(160, 100, TFT_ORANGE);
@@ -973,16 +1181,16 @@ void loop() {
         }
 
         // Check Threshold
-        unsigned long thresholdMs = thresholdHours * 60 * 60 * 1000UL;
-        unsigned long elapsed = currentMillis - lastFedTime;
+        DateTime now = rtc.now();
+        DateTime nextFeed = getNextFeedingTime();
 
         if (!isTestMode) {
-            if (!isRedState && elapsed >= thresholdMs) {
+            if (!isRedState && now >= nextFeed) {
                 isRedState = true;
                 tft.fillScreen(TFT_RED);
                 drawFish(160, 100, TFT_ORANGE);
-            } else if (isRedState && elapsed < thresholdMs) {
-                 // Recovery from settings change
+            } else if (isRedState && now < nextFeed) {
+                 // Recovery from settings change or time update
                  isRedState = false;
                  tft.fillScreen(TFT_GREEN);
                  drawFish(160, 100, TFT_ORANGE);
