@@ -20,6 +20,10 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
   - **Green Background**: Fish are happy (fed recently).
   - **Red Background**: Fish are hungry (threshold exceeded).
 - **Time Display**: Shows exactly how long it's been since the last feeding (Days, Hours, Minutes, Seconds) with adaptive granularity.
+- **Status Page**: A dedicated screen (accessible via Button B) showing:
+  - **Network Status**: WiFi connection, IP Address, Signal Strength (RSSI).
+  - **Service Status**: MQTT Broker connection, NTP Synchronization.
+  - **Live Updates**: Real-time refresh of all connection states.
 
 ### 🏠 Home Assistant Integration
 - **Auto-Discovery**: Automatically appears in Home Assistant as "Fish Feeding Timer".
@@ -99,6 +103,7 @@ If audio alerts are required, consider using an external piezo buzzer connected 
 
 - **Reset Button (Top Left)**: Press to reset the timer after feeding the fish.
 - **Button C (Left)**: Open/Close the **Settings Menu**. Also exits the Settings Menu without resetting the timer.
+- **Button B (Middle)**: Open the **Status Page** to view network and system health.
 - **Button A (Right)**: **Test Mode** (Simulates a "Hungry" state to check animations and alerts).
 - **Joystick Up/Down**: While in the Settings Menu, cycle through the predefined feeding schedule presets.
 - **Joystick Left/Right**: While in the Settings Menu and the "Custom" preset is selected, adjust the number of days for the custom threshold.
