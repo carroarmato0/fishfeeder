@@ -1,4 +1,4 @@
-# Wio Terminal Fish Feeder Timer 🐠
+# Wio Terminal Fish Feeder 🐠
 
 A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](https://www.seeedstudio.com/Wio-Terminal-p-4509.html). This project provides a delightful visual interface to track when your fish were last fed, integrated seamlessly with Home Assistant via MQTT.
 
@@ -28,10 +28,10 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
 ### 🏠 Home Assistant Integration
 - **Auto-Discovery**: Automatically appears in Home Assistant as "Fish Feeding Timer".
 - **Sensors**:
-  - `sensor.fish_timer_elapsed`: Time elapsed since last feeding (in seconds).
+  - `sensor.fish_feeder_elapsed`: Time elapsed since last feeding (in seconds).
   - `binary_sensor.feeding_required`: Alerts when feeding is due.
 - **Controls**:
-  - `select.fish_feeding_timer_preset`: Choose from predefined feeding schedules (e.g., "Weekly", "Daily").
+  - `select.fish_feeder_preset`: Choose from predefined feeding schedules (e.g., "Weekly", "Daily").
   - `number.custom_feeding_threshold`: Adjust the custom warning threshold (1-720 hours) remotely. This is active only when the "Custom" preset is selected via the `select` entity.
 - **Diagnostics**:
   - Real-time monitoring of WiFi Signal (RSSI), IP Address, SSID, and System Uptime.
@@ -115,15 +115,15 @@ If audio alerts are required, consider using an external piezo buzzer connected 
 ## 📊 MQTT Topics
 
 The device publishes to the following topics:
-- `fishtimer/elapsed`: Seconds since last fed.
-- `fishtimer/feeding_time`: `true` if hungry, `false` if okay.
-- `fishtimer/threshold`: Current threshold setting (in hours).
-- `fishtimer/preset`: Current active feeding schedule preset (e.g., "Weekly", "Custom").
-- `fishtimer/diagnostics`: JSON payload with system health data.
+- `fishfeeder/elapsed`: Seconds since last fed.
+- `fishfeeder/feeding_time`: `true` if hungry, `false` if okay.
+- `fishfeeder/threshold`: Current threshold setting (in hours).
+- `fishfeeder/preset`: Current active feeding schedule preset (e.g., "Weekly", "Custom").
+- `fishfeeder/diagnostics`: JSON payload with system health data.
 
 It subscribes to:
-- `fishtimer/set_threshold`: Set the custom threshold (payload: integer hours or days, which are converted to hours).
-- `fishtimer/set_preset`: Set the active preset (payload: string name, e.g., "Daily", "Custom").
+- `fishfeeder/set_threshold`: Set the custom threshold (payload: integer hours or days, which are converted to hours).
+- `fishfeeder/set_preset`: Set the active preset (payload: string name, e.g., "Daily", "Custom").
 
 ## 🧩 Dependencies
 
