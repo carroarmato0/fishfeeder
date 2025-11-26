@@ -28,6 +28,10 @@ enum FeedingPreset {
 #ifndef ENABLE_MQTT
 #define ENABLE_MQTT true
 #endif
+
+#ifndef TIMEZONE_HOURS
+#define TIMEZONE_HOURS 0 // Default to UTC
+#endif
 const bool ENABLE_MQTT_CONST = ENABLE_MQTT;
 
 // Default preset schedule. Options:
@@ -533,40 +537,55 @@ void drawStatusScreenStatic() {
     // Title
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("Network Status", 160, 20, 4);
+    tft.drawString("SYSTEM STATUS", 160, 10, 2);
+    tft.drawFastHLine(0, 25, 320, TFT_DARKGREY);
 
-    // Left align labels
-    int labelX = 20;
-    
+    // [NETWORK] Section
     tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawString("[NETWORK]", 10, 40, 2);
     
-    // Network Section
-    tft.drawString("WiFi:", labelX, 50, 4);
-    tft.drawString("IP:", labelX, 75, 2);
-    tft.drawString("Signal:", labelX, 95, 2);
+    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.drawString("WiFi:", 10, 60, 2);
+    tft.drawString("Signal:", 170, 60, 2);
+    tft.drawString("IP:", 10, 80, 2);
+    
+    tft.drawFastHLine(0, 95, 320, TFT_DARKGREY);
 
-    // Services Section
-    tft.drawString("MQTT:", labelX, 125, 4);
-    tft.drawString("Broker:", labelX, 150, 2);
-    tft.drawString("NTP:", labelX, 180, 4);
+    // [MQTT] Section
+    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawString("[MQTT]", 10, 110, 2);
+
+    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.drawString("Status:", 10, 130, 2);
+    tft.drawString("Broker:", 10, 150, 2);
+
+    tft.drawFastHLine(0, 165, 320, TFT_DARKGREY);
+
+    // [TIME] Section
+    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawString("[TIME]", 10, 180, 2);
+
+    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.drawString("NTP:", 10, 200, 2);
+    tft.drawString("TZ:", 170, 200, 2);
+    tft.drawString("Time:", 10, 220, 2);
 
     // Exit instruction
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-    tft.drawString("Press any key to exit", 160, 220, 1);
+    tft.drawString("Press any key to exit", 160, 235, 1);
 }
 
 void drawStatusScreenDynamic() {
-    int valueX = 100;
-    
     tft.setTextDatum(ML_DATUM);
 
-    // WiFi Status (Font 4)
+    // --- NETWORK ---
+    // WiFi Status
     String wifiStatus = "";
     uint32_t wifiColor = TFT_RED; 
     if (wifiState == WIFI_CONNECTED) {
-        wifiStatus = "Connected   "; 
+        wifiStatus = "Connected"; 
         wifiColor = TFT_GREEN; 
     } else if (wifiState == WIFI_CONNECTING) {
         wifiStatus = "Connecting...";
@@ -575,32 +594,33 @@ void drawStatusScreenDynamic() {
         wifiStatus = "Disconnected";
     }
     tft.setTextColor(wifiColor, TFT_BLACK);
-    tft.drawString(wifiStatus, valueX, 50, 4);
+    tft.drawString(wifiStatus + "   ", 60, 60, 2);
 
-    // IP Address (Font 2)
+    // Signal Strength
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    String ipStr = "---.---.---.---    ";
+    String rssiStr = "--- dBm";
     if (wifiState == WIFI_CONNECTED) {
-        ipStr = WiFi.localIP().toString() + "   ";
+        rssiStr = String(WiFi.RSSI()) + " dBm";
     }
-    tft.drawString(ipStr, valueX, 75, 2);
+    tft.drawString(rssiStr + "   ", 230, 60, 2);
 
-    // Signal Strength (Font 2)
+    // IP Address
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    String rssiStr = "--- dBm    ";
+    String ipStr = "---.---.---.---";
     if (wifiState == WIFI_CONNECTED) {
-        rssiStr = String(WiFi.RSSI()) + " dBm   ";
+        ipStr = WiFi.localIP().toString();
     }
-    tft.drawString(rssiStr, valueX, 95, 2);
+    tft.drawString(ipStr + "      ", 40, 80, 2);
 
-    // MQTT Status (Font 4)
+    // --- MQTT ---
+    // MQTT Status
     String mqttStatus = "";
     uint32_t mqttColor = TFT_RED;
     if (!ENABLE_MQTT_CONST) {
-        mqttStatus = "Disabled    ";
+        mqttStatus = "Disabled";
         mqttColor = TFT_RED;
     } else if (mqttConnected) {
-        mqttStatus = "Connected   ";
+        mqttStatus = "Connected";
         mqttColor = TFT_GREEN; 
     } else if (wifiState == WIFI_CONNECTED && !mqttConnected) {
         mqttStatus = "Connecting...";
@@ -609,29 +629,43 @@ void drawStatusScreenDynamic() {
         mqttStatus = "Disconnected";
     }
     tft.setTextColor(mqttColor, TFT_BLACK);
-    tft.drawString(mqttStatus, valueX, 125, 4);
+    tft.drawString(mqttStatus + "   ", 70, 130, 2);
 
-    // Broker Address (Font 2)
+    // Broker Address
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     String brokerStr = "";
     if (ENABLE_MQTT_CONST) {
-        brokerStr = String(MQTT_BROKER) + "   ";
+        brokerStr = String(MQTT_BROKER);
     } else {
-        brokerStr = "                "; // Clear previous text
+        brokerStr = "                "; 
     }
-    tft.drawString(brokerStr, valueX, 150, 2);
+    tft.drawString(brokerStr + "   ", 70, 150, 2);
 
-    // NTP Status (Font 4)
+    // --- TIME ---
+    // NTP Status
     String ntpStatus = "";
     uint32_t ntpColor = TFT_RED;
     if (ntpSynced) {
-        ntpStatus = "Synced    ";
+        ntpStatus = "Synced";
         ntpColor = TFT_GREEN;
     } else {
         ntpStatus = "Not Synced";
     }
     tft.setTextColor(ntpColor, TFT_BLACK);
-    tft.drawString(ntpStatus, valueX, 180, 4);
+    tft.drawString(ntpStatus + "   ", 50, 200, 2);
+
+    // Timezone
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    String tzStr = String(TIMEZONE_HOURS);
+    if (TIMEZONE_HOURS > 0) tzStr = "+" + tzStr;
+    tft.drawString(tzStr + "   ", 200, 200, 2);
+
+    // Current Time
+    DateTime now = rtc.now();
+    char timeBuf[10];
+    sprintf(timeBuf, "%02d:%02d:%02d", now.hour(), now.minute(), now.second());
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString(String(timeBuf) + "   ", 50, 220, 2);
 }
 
 void drawMenu() {
@@ -841,7 +875,9 @@ void publishMQTTStatus(unsigned long elapsed) {
         "\"rssi\":" + String(WiFi.RSSI()) + "," +
         "\"ip\":\"" + WiFi.localIP().toString() + "\"," +
         "\"ssid\":\"" + String(WiFi.SSID()) + "\"," +
-        "\"uptime\":" + String(millis() / 1000) +
+        "\"uptime\":" + String(millis() / 1000) + "," +
+        "\"timezone\":" + String(TIMEZONE_HOURS) + "," +
+        "\"ntp_synced\":\"" + (ntpSynced ? "true" : "false") + "\"" +
     "}";
     mqttClient.publish(MQTT_TOPIC_DIAGNOSTICS, diagJson.c_str());
 
@@ -995,6 +1031,35 @@ void publishHomeAssistantDiscovery() {
     mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/uptime/config").c_str(),
                        uptimeConfig.c_str(), true);
 
+    // Timezone Sensor
+    String tzSensorConfig = String("{") +
+        "\"name\":\"Timezone Offset\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_timezone\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+        "\"value_template\":\"{{ value_json.timezone }}\"," +
+        "\"unit_of_measurement\":\"h\"," +
+        "\"icon\":\"mdi:map-clock\"," +
+        "\"entity_category\":\"diagnostic\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/timezone/config").c_str(),
+                       tzSensorConfig.c_str(), true);
+
+    // NTP Synced Binary Sensor
+    String ntpSensorConfig = String("{") +
+        "\"name\":\"NTP Synced\"," +
+        "\"unique_id\":\"" + HA_DEVICE_ID + "_ntp_synced\"," +
+        "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+        "\"value_template\":\"{{ value_json.ntp_synced }}\"," +
+        "\"payload_on\":\"true\"," +
+        "\"payload_off\":\"false\"," +
+        "\"device_class\":\"connectivity\"," +
+        "\"entity_category\":\"diagnostic\"," +
+        "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" +
+    "}";
+    mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" + HA_DEVICE_ID + "/ntp_synced/config").c_str(),
+                       ntpSensorConfig.c_str(), true);
+
     Serial.println("Home Assistant discovery published!");
 }
 
@@ -1024,6 +1089,7 @@ void setup() {
     }
 
     timeClient.begin();
+    timeClient.setTimeOffset(TIMEZONE_HOURS * 3600);
     if (ENABLE_MQTT_CONST) {
         // Increase MQTT buffer size to handle Home Assistant discovery JSON
         // Default is 256 bytes, which is too small for our config payloads

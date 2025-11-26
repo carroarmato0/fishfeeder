@@ -70,6 +70,7 @@ build_flags =
     '-DMQTT_PORT=1883'
     '-DMQTT_USER="your_mqtt_user"'
     '-DMQTT_PASSWORD="your_mqtt_password"'
+    '-DTIMEZONE_HOURS=1' ; Timezone in hours (e.g., 1 for UTC+1, -5 for EST)
     ; Optional: Disable MQTT by uncommenting the line below
     ; '-DENABLE_MQTT=false'
 ```
