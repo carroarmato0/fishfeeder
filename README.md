@@ -43,13 +43,12 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
 ## 🛠️ Hardware Required
 - **Wio Terminal**: ATSAMD51-based dev board with Realtek RTL8720DN WiFi/BLE.
 - **WiFi/MQTT Configuration** (Optional):
-   - WiFi and MQTT are **disabled by default** (`ENABLE_WIFI = false` in `src/main.cpp`)
-   - The device works perfectly offline as a standalone timer
-   - To enable WiFi/MQTT integration:
-     - **IMPORTANT**: Start your MQTT broker BEFORE enabling WiFi
-     - Change `ENABLE_WIFI` to `true` in `src/main.cpp`
-     - Create and configure `secrets.ini` (see Configuration below)
-     - Upload the code
+    - WiFi is **always enabled** (configured via `secrets.ini`)
+    - MQTT is **enabled by default** but can be disabled
+    - The device works perfectly offline if WiFi is unavailable
+    - To configure:
+      - Create and configure `secrets.ini` (see Configuration below)
+      - Upload the code
    
    > **⚠️ Known Limitation**: The PubSubClient library blocks for several minutes when trying to connect to an unavailable MQTT broker. Always ensure your broker is running before enabling WiFi, or the device will freeze ~30 seconds after boot.
 
@@ -71,6 +70,8 @@ build_flags =
     '-DMQTT_PORT=1883'
     '-DMQTT_USER="your_mqtt_user"'
     '-DMQTT_PASSWORD="your_mqtt_password"'
+    ; Optional: Disable MQTT by uncommenting the line below
+    ; '-DENABLE_MQTT=false'
 ```
 
 3.  Save the file. PlatformIO will automatically load these values during the build process.

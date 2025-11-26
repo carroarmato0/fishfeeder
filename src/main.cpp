@@ -25,7 +25,10 @@ enum FeedingPreset {
 
 // ===== WiFi and MQTT Configuration =====
 // Edit these values for your network
-const bool ENABLE_WIFI = true; // Set to true to enable WiFi/MQTT (requires running MQTT broker)
+#ifndef ENABLE_MQTT
+#define ENABLE_MQTT true
+#endif
+const bool ENABLE_MQTT_CONST = ENABLE_MQTT;
 
 // Default preset schedule. Options:
 // PRESET_TWICE_DAILY, PRESET_DAILY, PRESET_EVERY_OTHER_DAY,
@@ -254,22 +257,33 @@ DateTime getNextFeedingTime() {
 
     switch(currentPreset) {
         case PRESET_TWICE_DAILY: // 9:00 and 18:00
-            if (now.hour() < 9) {
-                nextFeed = DateTime(now.year(), now.month(), now.day(), 9, 0, 0);
-            } else if (now.hour() < 18) {
-                nextFeed = DateTime(now.year(), now.month(), now.day(), 18, 0, 0);
-            } else {
-                DateTime tomorrow = now + TimeSpan(1, 0, 0, 0);
-                nextFeed = DateTime(tomorrow.year(), tomorrow.month(), tomorrow.day(), 9, 0, 0);
+            {
+                DateTime ref = lastFedDateTime;
+                DateTime slot1(ref.year(), ref.month(), ref.day(), 9, 0, 0);
+                DateTime slot2(ref.year(), ref.month(), ref.day(), 18, 0, 0);
+
+                if (ref < slot1) {
+                    nextFeed = slot1;
+                } else if (ref < slot2) {
+                    nextFeed = slot2;
+                } else {
+                    DateTime tomorrow = ref + TimeSpan(1, 0, 0, 0);
+                    nextFeed = DateTime(tomorrow.year(), tomorrow.month(), tomorrow.day(), 9, 0, 0);
+                }
             }
             break;
             
         case PRESET_DAILY: // 9:00
-            if (now.hour() < 9) {
-                nextFeed = DateTime(now.year(), now.month(), now.day(), 9, 0, 0);
-            } else {
-                DateTime tomorrow = now + TimeSpan(1, 0, 0, 0);
-                nextFeed = DateTime(tomorrow.year(), tomorrow.month(), tomorrow.day(), 9, 0, 0);
+            {
+                DateTime ref = lastFedDateTime;
+                DateTime slot(ref.year(), ref.month(), ref.day(), 9, 0, 0);
+                
+                if (ref < slot) {
+                    nextFeed = slot;
+                } else {
+                    DateTime tomorrow = ref + TimeSpan(1, 0, 0, 0);
+                    nextFeed = DateTime(tomorrow.year(), tomorrow.month(), tomorrow.day(), 9, 0, 0);
+                }
             }
             break;
             
@@ -296,50 +310,38 @@ DateTime getNextFeedingTime() {
             break;
             
         case PRESET_TWICE_WEEKLY: // Mon, Thu 9:00
-            // Find next Mon or Thu
+            // Find next Mon or Thu strictly after lastFedDateTime
             {
-                // 0=Sun, 1=Mon, ... 4=Thu
-                uint8_t day = now.dayOfTheWeek();
-                int daysToAdd = 0;
-                
-                // If today is Mon (1)
-                if (day == 1) {
-                    if (now.hour() < 9) daysToAdd = 0; // Today 9am
-                    else daysToAdd = 3; // Thu (1+3=4)
+                DateTime ref = lastFedDateTime;
+                // Check up to 7 days ahead
+                for (int i = 0; i <= 7; i++) {
+                    DateTime targetDate = ref + TimeSpan(i, 0, 0, 0);
+                    DateTime targetTime(targetDate.year(), targetDate.month(), targetDate.day(), 9, 0, 0);
+                    
+                    // 1=Mon, 4=Thu
+                    uint8_t day = targetDate.dayOfTheWeek();
+                    if ((day == 1 || day == 4) && targetTime > ref) {
+                        nextFeed = targetTime;
+                        break;
+                    }
                 }
-                // If today is Tue (2) -> Thu (4) -> +2
-                else if (day == 2) daysToAdd = 2;
-                // If today is Wed (3) -> Thu (4) -> +1
-                else if (day == 3) daysToAdd = 1;
-                // If today is Thu (4)
-                else if (day == 4) {
-                    if (now.hour() < 9) daysToAdd = 0;
-                    else daysToAdd = 4; // Mon (4+4=8 -> 1)
-                }
-                // Fri(5) -> Mon(1) -> +3
-                else if (day == 5) daysToAdd = 3;
-                // Sat(6) -> Mon(1) -> +2
-                else if (day == 6) daysToAdd = 2;
-                // Sun(0) -> Mon(1) -> +1
-                else if (day == 0) daysToAdd = 1;
-                
-                DateTime target = now + TimeSpan(daysToAdd, 0, 0, 0);
-                nextFeed = DateTime(target.year(), target.month(), target.day(), 9, 0, 0);
             }
             break;
             
         case PRESET_WEEKLY: // Mon 9:00
             {
-                uint8_t day = now.dayOfTheWeek();
-                int daysToAdd = 0;
-                if (day == 1 && now.hour() < 9) {
-                    daysToAdd = 0;
-                } else {
-                    daysToAdd = (8 - day) % 7;
-                    if (daysToAdd == 0) daysToAdd = 7;
+                DateTime ref = lastFedDateTime;
+                // Check up to 7 days ahead
+                for (int i = 0; i <= 7; i++) {
+                    DateTime targetDate = ref + TimeSpan(i, 0, 0, 0);
+                    DateTime targetTime(targetDate.year(), targetDate.month(), targetDate.day(), 9, 0, 0);
+                    
+                    // 1=Mon
+                    if (targetDate.dayOfTheWeek() == 1 && targetTime > ref) {
+                        nextFeed = targetTime;
+                        break;
+                    }
                 }
-                DateTime target = now + TimeSpan(daysToAdd, 0, 0, 0);
-                nextFeed = DateTime(target.year(), target.month(), target.day(), 9, 0, 0);
             }
             break;
             
@@ -594,7 +596,10 @@ void drawStatusScreenDynamic() {
     // MQTT Status (Font 4)
     String mqttStatus = "";
     uint32_t mqttColor = TFT_RED;
-    if (mqttConnected) {
+    if (!ENABLE_MQTT_CONST) {
+        mqttStatus = "Disabled    ";
+        mqttColor = TFT_RED;
+    } else if (mqttConnected) {
         mqttStatus = "Connected   ";
         mqttColor = TFT_GREEN; 
     } else if (wifiState == WIFI_CONNECTED && !mqttConnected) {
@@ -608,7 +613,13 @@ void drawStatusScreenDynamic() {
 
     // Broker Address (Font 2)
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString(String(MQTT_BROKER) + "   ", valueX, 150, 2);
+    String brokerStr = "";
+    if (ENABLE_MQTT_CONST) {
+        brokerStr = String(MQTT_BROKER) + "   ";
+    } else {
+        brokerStr = "                "; // Clear previous text
+    }
+    tft.drawString(brokerStr, valueX, 150, 2);
 
     // NTP Status (Font 4)
     String ntpStatus = "";
@@ -665,9 +676,11 @@ void checkWiFiConnection() {
             Serial.println(WiFi.localIP());
 
             // Setup MQTT configuration (connection will be attempted in main loop)
-            wifiClient.setTimeout(2000); // 2 second timeout to prevent blocking
-            mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
-            mqttClient.setCallback(mqttCallback);
+            if (ENABLE_MQTT_CONST) {
+                wifiClient.setTimeout(2000); // 2 second timeout to prevent blocking
+                mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
+                mqttClient.setCallback(mqttCallback);
+            }
             // Don't call connectMQTT() here - it will be called from main loop's MQTT handling
         } else if (millis() - wifiConnectStart > WIFI_CONNECT_TIMEOUT) {
             wifiState = WIFI_FAILED;
@@ -1010,8 +1023,8 @@ void setup() {
         customThresholdDays = (days > 0) ? days : 1;
     }
 
-    if (ENABLE_WIFI) {
-        timeClient.begin();
+    timeClient.begin();
+    if (ENABLE_MQTT_CONST) {
         // Increase MQTT buffer size to handle Home Assistant discovery JSON
         // Default is 256 bytes, which is too small for our config payloads
         mqttClient.setBufferSize(1024);
@@ -1037,11 +1050,9 @@ void setup() {
     drawFish(160, 100, TFT_ORANGE);
     updateMainDisplay(0);
 
-    if (ENABLE_WIFI) {
-        drawConnectionIcons(); // Show initial connection status
-        // Start WiFi connection (non-blocking - will complete in loop())
-        startWiFiConnection();
-    }
+    drawConnectionIcons(); // Show initial connection status
+    // Start WiFi connection (non-blocking - will complete in loop())
+    startWiFiConnection();
 
     Serial.println("Setup complete!");
 }
@@ -1055,36 +1066,35 @@ void loop() {
     WiFiState previousState = wifiState;
 
     // Handle WiFi Connection (Non-blocking)
-    if (ENABLE_WIFI) {
-        checkWiFiConnection();
-        
-        // Sync RTC periodically (every hour)
-        static unsigned long lastRTCSync = 0;
-        if (wifiState == WIFI_CONNECTED && (currentMillis - lastRTCSync > 3600000 || lastRTCSync == 0)) {
-            syncRTC();
-            lastRTCSync = currentMillis;
+    // Handle WiFi Connection (Non-blocking)
+    checkWiFiConnection();
+    
+    // Sync RTC periodically (every hour)
+    static unsigned long lastRTCSync = 0;
+    if (wifiState == WIFI_CONNECTED && (currentMillis - lastRTCSync > 3600000 || lastRTCSync == 0)) {
+        syncRTC();
+        lastRTCSync = currentMillis;
+    }
+
+    // Update connection icons if state changed
+    if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
+        drawConnectionIcons();
+        mqttConnected = mqttClient.connected();
+    }
+
+    // Handle MQTT (only if WiFi is connected)
+    if (ENABLE_MQTT_CONST && wifiState == WIFI_CONNECTED && mqttRetryCount < MAX_MQTT_RETRIES) {
+        if (!mqttClient.connected()) {
+            connectMQTT();
+        } else {
+            mqttClient.loop(); // Process incoming messages only if connected
         }
 
-        // Update connection icons if state changed
-        if (wifiState != previousState || mqttClient.connected() != mqttConnected) {
-            drawConnectionIcons();
-            mqttConnected = mqttClient.connected();
-        }
-
-        // Handle MQTT (only if WiFi is connected)
-        if (wifiState == WIFI_CONNECTED && mqttRetryCount < MAX_MQTT_RETRIES) {
-            if (!mqttClient.connected()) {
-                connectMQTT();
-            } else {
-                mqttClient.loop(); // Process incoming messages only if connected
-            }
-
-            // Publish status periodically (only if MQTT is connected)
-            if (mqttClient.connected() && currentMillis - lastMqttPublish > MQTT_PUBLISH_INTERVAL) {
-                unsigned long elapsed = currentMillis - lastFedTime;
-                publishMQTTStatus(elapsed);
-                lastMqttPublish = currentMillis;
-            }
+        // Publish status periodically (only if MQTT is connected)
+        if (mqttClient.connected() && currentMillis - lastMqttPublish > MQTT_PUBLISH_INTERVAL) {
+            unsigned long elapsed = currentMillis - lastFedTime;
+            publishMQTTStatus(elapsed);
+            lastMqttPublish = currentMillis;
         }
     }
 
