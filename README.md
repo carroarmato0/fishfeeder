@@ -1,5 +1,9 @@
 # Wio Terminal Fish Feeder 🐠
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carroarmato0/fishfeeder/refs/heads/main/screen-main.jpg" width="500" alt="Fish Feeder Main Screen">
+</p>
+
 A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](https://www.seeedstudio.com/Wio-Terminal-p-4509.html). This project provides a delightful visual interface to track when your fish were last fed, integrated seamlessly with Home Assistant via MQTT.
 
 ## ✨ Features
@@ -38,6 +42,28 @@ A smart, connected aquarium timer built for the [Seeed Studio Wio Terminal](http
 
 ### ⚡ Robust Connectivity
 - **Non-Blocking**: The UI remains smooth and responsive even if WiFi or MQTT drops.
+
+## 📸 Screenshots
+
+### Main Screen
+<img src="https://raw.githubusercontent.com/carroarmato0/fishfeeder/refs/heads/main/screen-main.jpg" width="400" alt="Main Screen">
+
+*The main interface showing the calico goldfish with animated bubbles when fish are happy (green background).*
+
+### Feeding Time
+<img src="https://raw.githubusercontent.com/carroarmato0/fishfeeder/refs/heads/main/screen-feeding.jpg" width="400" alt="Feeding Time">
+
+*Red background indicates it's feeding time, with falling food flake animations.*
+
+### Status Page
+<img src="https://raw.githubusercontent.com/carroarmato0/fishfeeder/refs/heads/main/screen-status.jpg" width="400" alt="Status Page">
+
+*System status screen showing network connectivity, MQTT broker status, and NTP synchronization.*
+
+### Settings Menu
+<img src="https://raw.githubusercontent.com/carroarmato0/fishfeeder/refs/heads/main/screen-settings.jpg" width="400" alt="Settings Menu">
+
+*Preset feeding schedule selection menu with customizable intervals.*
 - **Auto-Reconnect**: Automatically attempts to reconnect to WiFi and MQTT if the connection is lost.
 
 ## 🛠️ Hardware Required
