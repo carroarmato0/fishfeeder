@@ -32,7 +32,13 @@ enum FeedingPreset {
 #ifndef TIMEZONE_HOURS
 #define TIMEZONE_HOURS 0 // Default to UTC
 #endif
+
+#ifndef DEVICE_NAME
+#define DEVICE_NAME "fishfeeder"
+#endif
+
 const bool ENABLE_MQTT_CONST = ENABLE_MQTT;
+const char *DEVICE_NAME_CONST = DEVICE_NAME;
 
 // Default preset schedule. Options:
 // PRESET_TWICE_DAILY, PRESET_DAILY, PRESET_EVERY_OTHER_DAY,
@@ -74,20 +80,20 @@ const int MQTT_PORT_CONST = MQTT_PORT;
 const char *MQTT_USER_CONST = MQTT_USER;
 const char *MQTT_PASSWORD_CONST = MQTT_PASSWORD;
 
-// MQTT Topics
-const char *MQTT_TOPIC_ELAPSED = "fishfeeder/elapsed";
-const char *MQTT_TOPIC_THRESHOLD = "fishfeeder/threshold";
-const char *MQTT_TOPIC_FEEDING_TIME = "fishfeeder/feeding_time";
-const char *MQTT_TOPIC_SET_THRESHOLD = "fishfeeder/set_threshold";
-const char *MQTT_TOPIC_PRESET_STATE = "fishfeeder/preset";
-const char *MQTT_TOPIC_SET_PRESET = "fishfeeder/set_preset";
-const char *MQTT_TOPIC_DIAGNOSTICS = "fishfeeder/diagnostics";
-const char *MQTT_TOPIC_NEXT_FEEDING = "fishfeeder/next_feeding";
+// MQTT Topics - Dynamically generated in setup()
+String mqtt_topic_elapsed;
+String mqtt_topic_threshold;
+String mqtt_topic_feeding_time;
+String mqtt_topic_set_threshold;
+String mqtt_topic_preset_state;
+String mqtt_topic_set_preset;
+String mqtt_topic_diagnostics;
+String mqtt_topic_next_feeding;
 
 // Home Assistant MQTT Discovery topics
 const char *HA_DISCOVERY_PREFIX = "homeassistant";
-const char *HA_DEVICE_ID = "wio_fishfeeder";
-const char *HA_DEVICE_NAME = "Fish Feeder";
+String ha_device_id;
+String ha_device_name;
 
 // WiFi and MQTT clients
 WiFiClient wifiClient;
@@ -551,36 +557,38 @@ void drawStatusScreenStatic() {
   tft.drawString("SYSTEM STATUS", 160, 10, 2);
   tft.drawFastHLine(0, 25, 320, TFT_DARKGREY);
 
-  // [NETWORK] Section
+  // Device Name
   tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  tft.drawString("Device:", 10, 40, 2);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(String(DEVICE_NAME_CONST), 80, 40, 2);
+
+  tft.drawFastHLine(0, 55, 320, TFT_DARKGREY);
+
+  // [NETWORK] Section
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString("[NETWORK]", 10, 40, 2);
+  tft.drawString("[NETWORK]", 10, 70, 2);
 
   tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-  tft.drawString("WiFi:", 10, 60, 2);
-  tft.drawString("Signal:", 170, 60, 2);
-  tft.drawString("IP:", 10, 80, 2);
+  tft.drawString("WiFi:", 10, 90, 2);
+  tft.drawString("IP:", 10, 110, 2);
 
-  tft.drawFastHLine(0, 95, 320, TFT_DARKGREY);
+  tft.drawFastHLine(0, 125, 320, TFT_DARKGREY);
 
   // [MQTT] Section
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString("[MQTT]", 10, 110, 2);
+  tft.drawString("[MQTT]", 10, 140, 2);
 
   tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-  tft.drawString("Status:", 10, 130, 2);
-  tft.drawString("Broker:", 10, 150, 2);
+  tft.drawString("Broker:", 10, 160, 2);
+  tft.drawString("Status:", 10, 180, 2);
 
-  tft.drawFastHLine(0, 165, 320, TFT_DARKGREY);
+  tft.drawFastHLine(0, 195, 320, TFT_DARKGREY);
 
   // [TIME] Section
   tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  tft.drawString("[TIME]", 10, 180, 2);
-
-  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-  tft.drawString("NTP:", 10, 200, 2);
-  tft.drawString("TZ:", 170, 200, 2);
-  tft.drawString("Time:", 10, 220, 2);
+  tft.drawString("[TIME]", 10, 210, 2);
 
   // Exit instruction
   tft.setTextDatum(MC_DATUM);
@@ -592,11 +600,11 @@ void drawStatusScreenDynamic() {
   tft.setTextDatum(ML_DATUM);
 
   // --- NETWORK ---
-  // WiFi Status
+  // WiFi Status & Signal
   String wifiStatus = "";
   uint32_t wifiColor = TFT_RED;
   if (wifiState == WIFI_CONNECTED) {
-    wifiStatus = "Connected";
+    wifiStatus = String(WiFi.SSID()) + " (" + String(WiFi.RSSI()) + "dBm)";
     wifiColor = TFT_GREEN;
   } else if (wifiState == WIFI_CONNECTING) {
     wifiStatus = "Connecting...";
@@ -605,15 +613,7 @@ void drawStatusScreenDynamic() {
     wifiStatus = "Disconnected";
   }
   tft.setTextColor(wifiColor, TFT_BLACK);
-  tft.drawString(wifiStatus + "   ", 60, 60, 2);
-
-  // Signal Strength
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  String rssiStr = "--- dBm";
-  if (wifiState == WIFI_CONNECTED) {
-    rssiStr = String(WiFi.RSSI()) + " dBm";
-  }
-  tft.drawString(rssiStr + "   ", 230, 60, 2);
+  tft.drawString(wifiStatus + "          ", 60, 90, 2);
 
   // IP Address
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -621,9 +621,19 @@ void drawStatusScreenDynamic() {
   if (wifiState == WIFI_CONNECTED) {
     ipStr = WiFi.localIP().toString();
   }
-  tft.drawString(ipStr + "      ", 40, 80, 2);
+  tft.drawString(ipStr + "      ", 60, 110, 2);
 
   // --- MQTT ---
+  // Broker Address
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  String brokerStr = "";
+  if (ENABLE_MQTT_CONST) {
+    brokerStr = String(MQTT_BROKER);
+  } else {
+    brokerStr = "                ";
+  }
+  tft.drawString(brokerStr + "   ", 80, 160, 2);
+
   // MQTT Status
   String mqttStatus = "";
   uint32_t mqttColor = TFT_RED;
@@ -640,44 +650,32 @@ void drawStatusScreenDynamic() {
     mqttStatus = "Disconnected";
   }
   tft.setTextColor(mqttColor, TFT_BLACK);
-  tft.drawString(mqttStatus + "   ", 70, 130, 2);
-
-  // Broker Address
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  String brokerStr = "";
-  if (ENABLE_MQTT_CONST) {
-    brokerStr = String(MQTT_BROKER);
-  } else {
-    brokerStr = "                ";
-  }
-  tft.drawString(brokerStr + "   ", 70, 150, 2);
+  tft.drawString(mqttStatus + "   ", 80, 180, 2);
 
   // --- TIME ---
+  // Current Time & TZ
+  DateTime now = rtc.now();
+  char timeBuf[20];
+  sprintf(timeBuf, "%02d:%02d:%02d", now.hour(), now.minute(), now.second());
+
+  String tzStr = String(TIMEZONE_HOURS);
+  if (TIMEZONE_HOURS >= 0)
+    tzStr = "+" + tzStr;
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(String(timeBuf) + " (UTC" + tzStr + ")", 80, 210, 2);
+
   // NTP Status
   String ntpStatus = "";
   uint32_t ntpColor = TFT_RED;
   if (ntpSynced) {
-    ntpStatus = "Synced";
+    ntpStatus = "NTP:OK";
     ntpColor = TFT_GREEN;
   } else {
-    ntpStatus = "Not Synced";
+    ntpStatus = "NTP:--";
   }
   tft.setTextColor(ntpColor, TFT_BLACK);
-  tft.drawString(ntpStatus + "   ", 50, 200, 2);
-
-  // Timezone
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  String tzStr = String(TIMEZONE_HOURS);
-  if (TIMEZONE_HOURS > 0)
-    tzStr = "+" + tzStr;
-  tft.drawString(tzStr + "   ", 200, 200, 2);
-
-  // Current Time
-  DateTime now = rtc.now();
-  char timeBuf[10];
-  sprintf(timeBuf, "%02d:%02d:%02d", now.hour(), now.minute(), now.second());
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(String(timeBuf) + "   ", 50, 220, 2);
+  tft.drawString(ntpStatus + "   ", 220, 210, 2);
 }
 
 void drawMenu() {
@@ -771,7 +769,7 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
   bool settingsChanged = false;
 
   // Handle threshold configuration (for custom values from HA)
-  if (topicStr == MQTT_TOPIC_SET_THRESHOLD) {
+  if (topicStr == mqtt_topic_set_threshold) {
     int newThresholdInHours = message.toInt();
     if (newThresholdInHours > 0) {
       // This topic always receives hours from HA.
@@ -789,7 +787,7 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
   }
 
   // Handle preset selection from HA dropdown
-  if (topicStr == MQTT_TOPIC_SET_PRESET) {
+  if (topicStr == mqtt_topic_set_preset) {
     bool presetUpdated = true;
     if (message == getPresetName(PRESET_TWICE_DAILY))
       currentPreset = PRESET_TWICE_DAILY;
@@ -847,14 +845,16 @@ void connectMQTT() {
     lastMqttAttempt = now;
 
     // Attempt to connect (this can block briefly)
-    if (mqttClient.connect("WioFishTimer", MQTT_USER, MQTT_PASSWORD)) {
+    String clientId = String("WioFishFeeder_") + String(DEVICE_NAME_CONST);
+    if (mqttClient.connect(clientId.c_str(), MQTT_USER, MQTT_PASSWORD)) {
       Serial.println("connected!");
       mqttConnected = true;
       mqttRetryCount = 0; // Reset retry count on success
 
       // Subscribe to configuration topics
-      mqttClient.subscribe(MQTT_TOPIC_SET_THRESHOLD);
-      mqttClient.subscribe(MQTT_TOPIC_SET_PRESET);
+      // Subscribe to configuration topics
+      mqttClient.subscribe(mqtt_topic_set_threshold.c_str());
+      mqttClient.subscribe(mqtt_topic_set_preset.c_str());
       Serial.println("Subscribed to threshold and preset topics");
 
       // Publish Home Assistant discovery messages (only once)
@@ -877,16 +877,21 @@ void publishMQTTStatus(unsigned long elapsed) {
 
   // Publish elapsed time (in seconds)
   unsigned long elapsedSeconds = elapsed / 1000;
-  mqttClient.publish(MQTT_TOPIC_ELAPSED, String(elapsedSeconds).c_str());
+
+  mqttClient.publish(mqtt_topic_elapsed.c_str(),
+                     String(elapsedSeconds).c_str());
 
   // Publish threshold in hours
-  mqttClient.publish(MQTT_TOPIC_THRESHOLD, String(thresholdHours).c_str());
+  mqttClient.publish(mqtt_topic_threshold.c_str(),
+                     String(thresholdHours).c_str());
 
   // Publish current preset name
-  mqttClient.publish(MQTT_TOPIC_PRESET_STATE, getPresetName(currentPreset));
+  mqttClient.publish(mqtt_topic_preset_state.c_str(),
+                     getPresetName(currentPreset));
 
   // Publish feeding time status
-  mqttClient.publish(MQTT_TOPIC_FEEDING_TIME, isRedState ? "true" : "false");
+  mqttClient.publish(mqtt_topic_feeding_time.c_str(),
+                     isRedState ? "true" : "false");
 
   // Publish next feeding time
   DateTime nextFeed = getNextFeedingTime();
@@ -894,7 +899,7 @@ void publishMQTTStatus(unsigned long elapsed) {
   sprintf(buf, "%04d-%02d-%02dT%02d:%02d:%02dZ", nextFeed.year(),
           nextFeed.month(), nextFeed.day(), nextFeed.hour(), nextFeed.minute(),
           nextFeed.second());
-  mqttClient.publish(MQTT_TOPIC_NEXT_FEEDING, buf);
+  mqttClient.publish(mqtt_topic_next_feeding.c_str(), buf);
 
   // Publish diagnostics
   String diagJson =
@@ -903,7 +908,7 @@ void publishMQTTStatus(unsigned long elapsed) {
       "\"," + "\"uptime\":" + String(millis() / 1000) + "," +
       "\"timezone\":" + String(TIMEZONE_HOURS) + "," + "\"ntp_synced\":\"" +
       (ntpSynced ? "true" : "false") + "\"" + "}";
-  mqttClient.publish(MQTT_TOPIC_DIAGNOSTICS, diagJson.c_str());
+  mqttClient.publish(mqtt_topic_diagnostics.c_str(), diagJson.c_str());
 
   Serial.println("MQTT status published");
 }
@@ -915,23 +920,23 @@ void publishHomeAssistantDiscovery() {
   Serial.println("Publishing Home Assistant discovery messages...");
 
   // Availability topic
-  const char *HA_AVAILABILITY_TOPIC = "fishtimer/status";
+  String ha_availability_topic = String(DEVICE_NAME_CONST) + "/status";
   // Publish online status (retain)
-  mqttClient.publish(HA_AVAILABILITY_TOPIC, "online", true);
+  mqttClient.publish(ha_availability_topic.c_str(), "online", true);
 
   // Discovery message for elapsed time sensor
   String elapsedConfig =
       String("{") + "\"name\":\"Fish Timer Elapsed\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_elapsed\"," + "\"state_topic\":\"" + MQTT_TOPIC_ELAPSED +
+      ha_device_id + "_elapsed\"," + "\"state_topic\":\"" + mqtt_topic_elapsed +
       "\"," + "\"unit_of_measurement\":\"s\"," +
       "\"device_class\":\"duration\"," + "\"icon\":\"mdi:timer-outline\"," +
-      "\"availability_topic\":\"" + HA_AVAILABILITY_TOPIC + "\"," +
+      "\"availability_topic\":\"" + ha_availability_topic + "\"," +
       "\"payload_available\":\"online\"," +
       "\"payload_not_available\":\"offline\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"],\"name\":\"" +
-      HA_DEVICE_NAME +
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"],\"name\":\"" +
+      ha_device_name +
       "\",\"model\":\"Wio Terminal\",\"manufacturer\":\"Seeed Studio\"}" + "}";
-  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID +
+  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id +
                       "/elapsed/config")
                          .c_str(),
                      elapsedConfig.c_str(), true);
@@ -939,43 +944,43 @@ void publishHomeAssistantDiscovery() {
   // Discovery message for feeding time binary sensor
   String feedingConfig =
       String("{") + "\"name\":\"Feeding Required\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_feeding_required\"," + "\"state_topic\":\"" +
-      MQTT_TOPIC_FEEDING_TIME + "\"," + "\"payload_on\":\"true\"," +
+      ha_device_id + "_feeding_required\"," + "\"state_topic\":\"" +
+      mqtt_topic_feeding_time + "\"," + "\"payload_on\":\"true\"," +
       "\"payload_off\":\"false\"," + "\"device_class\":\"problem\"," +
       "\"icon\":\"mdi:fishbowl\"," + "\"availability_topic\":\"" +
-      HA_AVAILABILITY_TOPIC + "\"," + "\"payload_available\":\"online\"," +
+      ha_availability_topic + "\"," + "\"payload_available\":\"online\"," +
       "\"payload_not_available\":\"offline\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
   mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" +
-                      HA_DEVICE_ID + "/feeding/config")
+                      ha_device_id + "/feeding/config")
                          .c_str(),
                      feedingConfig.c_str(), true);
 
   // Discovery message for next feeding time sensor
   String nextFeedConfig =
       String("{") + "\"name\":\"Next Feeding\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_next_feeding\"," + "\"state_topic\":\"" +
-      MQTT_TOPIC_NEXT_FEEDING + "\"," + "\"device_class\":\"timestamp\"," +
+      ha_device_id + "_next_feeding\"," + "\"state_topic\":\"" +
+      mqtt_topic_next_feeding + "\"," + "\"device_class\":\"timestamp\"," +
       "\"icon\":\"mdi:calendar-clock\"," + "\"availability_topic\":\"" +
-      HA_AVAILABILITY_TOPIC + "\"," + "\"payload_available\":\"online\"," +
+      ha_availability_topic + "\"," + "\"payload_available\":\"online\"," +
       "\"payload_not_available\":\"offline\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
-  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID +
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
+  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id +
                       "/next_feeding/config")
                          .c_str(),
                      nextFeedConfig.c_str(), true);
 
   // Discovery message for preset select dropdown
   String presetSelectConfig =
-      String("{") + "\"name\":\"" + HA_DEVICE_NAME + " Preset\"," +
-      "\"unique_id\":\"" + HA_DEVICE_ID + "_preset\"," + "\"state_topic\":\"" +
-      MQTT_TOPIC_PRESET_STATE + "\"," + "\"command_topic\":\"" +
-      MQTT_TOPIC_SET_PRESET + "\"," +
+      String("{") + "\"name\":\"" + ha_device_name + " Preset\"," +
+      "\"unique_id\":\"" + ha_device_id + "_preset\"," + "\"state_topic\":\"" +
+      mqtt_topic_preset_state + "\"," + "\"command_topic\":\"" +
+      mqtt_topic_set_preset + "\"," +
       "\"options\":[\"Twice Daily\",\"Daily\",\"Every Other Day\",\"Twice a "
       "Week\",\"Weekly\",\"Custom\"]," +
       "\"icon\":\"mdi:format-list-bulleted\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
-  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/select/" + HA_DEVICE_ID +
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
+  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/select/" + ha_device_id +
                       "/preset/config")
                          .c_str(),
                      presetSelectConfig.c_str(), true);
@@ -983,14 +988,14 @@ void publishHomeAssistantDiscovery() {
   // Discovery message for threshold number control (now for Custom)
   String thresholdConfig =
       String("{") + "\"name\":\"Custom Feeding Threshold\"," +
-      "\"unique_id\":\"" + HA_DEVICE_ID + "_threshold\"," +
-      "\"state_topic\":\"" + MQTT_TOPIC_THRESHOLD + "\"," +
-      "\"command_topic\":\"" + MQTT_TOPIC_SET_THRESHOLD + "\"," +
+      "\"unique_id\":\"" + ha_device_id + "_threshold\"," +
+      "\"state_topic\":\"" + mqtt_topic_threshold + "\"," +
+      "\"command_topic\":\"" + mqtt_topic_set_threshold + "\"," +
       "\"unit_of_measurement\":\"h\"," + "\"min\":1," +
       "\"max\":720," + // 30 days in hours
       "\"step\":1," + "\"mode\":\"box\"," + "\"icon\":\"mdi:calendar-clock\"," +
-      "\"device\":{" + "\"identifiers\":[\"" + HA_DEVICE_ID + "\"]" + "}" + "}";
-  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + HA_DEVICE_ID +
+      "\"device\":{" + "\"identifiers\":[\"" + ha_device_id + "\"]" + "}" + "}";
+  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/number/" + ha_device_id +
                       "/threshold/config")
                          .c_str(),
                      thresholdConfig.c_str(), true);
@@ -999,53 +1004,53 @@ void publishHomeAssistantDiscovery() {
 
   // RSSI Sensor
   String rssiConfig = String("{") + "\"name\":\"WiFi Signal\"," +
-                      "\"unique_id\":\"" + HA_DEVICE_ID + "_rssi\"," +
-                      "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+                      "\"unique_id\":\"" + ha_device_id + "_rssi\"," +
+                      "\"state_topic\":\"" + mqtt_topic_diagnostics + "\"," +
                       "\"value_template\":\"{{ value_json.rssi }}\"," +
                       "\"unit_of_measurement\":\"dBm\"," +
                       "\"device_class\":\"signal_strength\"," +
                       "\"entity_category\":\"diagnostic\"," +
-                      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID +
+                      "\"device\":{\"identifiers\":[\"" + ha_device_id +
                       "\"]}" + "}";
   mqttClient.publish(
-      (String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/rssi/config")
+      (String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id + "/rssi/config")
           .c_str(),
       rssiConfig.c_str(), true);
 
   // IP Address Sensor
   String ipConfig =
       String("{") + "\"name\":\"IP Address\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_ip\"," + "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS +
+      ha_device_id + "_ip\"," + "\"state_topic\":\"" + mqtt_topic_diagnostics +
       "\"," + "\"value_template\":\"{{ value_json.ip }}\"," +
       "\"icon\":\"mdi:ip-network\"," + "\"entity_category\":\"diagnostic\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
   mqttClient.publish(
-      (String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/ip/config")
+      (String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id + "/ip/config")
           .c_str(),
       ipConfig.c_str(), true);
 
   // SSID Sensor
   String ssidConfig =
       String("{") + "\"name\":\"WiFi SSID\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_ssid\"," + "\"state_topic\":\"" +
-      MQTT_TOPIC_DIAGNOSTICS + "\"," +
+      ha_device_id + "_ssid\"," + "\"state_topic\":\"" +
+      mqtt_topic_diagnostics + "\"," +
       "\"value_template\":\"{{ value_json.ssid }}\"," +
       "\"icon\":\"mdi:wifi\"," + "\"entity_category\":\"diagnostic\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
   mqttClient.publish(
-      (String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID + "/ssid/config")
+      (String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id + "/ssid/config")
           .c_str(),
       ssidConfig.c_str(), true);
 
   // Uptime Sensor
   String uptimeConfig =
-      String("{") + "\"name\":\"Uptime\"," + "\"unique_id\":\"" + HA_DEVICE_ID +
-      "_uptime\"," + "\"state_topic\":\"" + MQTT_TOPIC_DIAGNOSTICS + "\"," +
+      String("{") + "\"name\":\"Uptime\"," + "\"unique_id\":\"" + ha_device_id +
+      "_uptime\"," + "\"state_topic\":\"" + mqtt_topic_diagnostics + "\"," +
       "\"value_template\":\"{{ value_json.uptime }}\"," +
       "\"unit_of_measurement\":\"s\"," + "\"device_class\":\"duration\"," +
       "\"entity_category\":\"diagnostic\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
-  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID +
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
+  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id +
                       "/uptime/config")
                          .c_str(),
                      uptimeConfig.c_str(), true);
@@ -1053,13 +1058,13 @@ void publishHomeAssistantDiscovery() {
   // Timezone Sensor
   String tzSensorConfig =
       String("{") + "\"name\":\"Timezone Offset\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_timezone\"," + "\"state_topic\":\"" +
-      MQTT_TOPIC_DIAGNOSTICS + "\"," +
+      ha_device_id + "_timezone\"," + "\"state_topic\":\"" +
+      mqtt_topic_diagnostics + "\"," +
       "\"value_template\":\"{{ value_json.timezone }}\"," +
       "\"unit_of_measurement\":\"h\"," + "\"icon\":\"mdi:map-clock\"," +
       "\"entity_category\":\"diagnostic\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
-  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + HA_DEVICE_ID +
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
+  mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/sensor/" + ha_device_id +
                       "/timezone/config")
                          .c_str(),
                      tzSensorConfig.c_str(), true);
@@ -1067,15 +1072,15 @@ void publishHomeAssistantDiscovery() {
   // NTP Synced Binary Sensor
   String ntpSensorConfig =
       String("{") + "\"name\":\"NTP Synced\"," + "\"unique_id\":\"" +
-      HA_DEVICE_ID + "_ntp_synced\"," + "\"state_topic\":\"" +
-      MQTT_TOPIC_DIAGNOSTICS + "\"," +
+      ha_device_id + "_ntp_synced\"," + "\"state_topic\":\"" +
+      mqtt_topic_diagnostics + "\"," +
       "\"value_template\":\"{{ value_json.ntp_synced }}\"," +
       "\"payload_on\":\"true\"," + "\"payload_off\":\"false\"," +
       "\"device_class\":\"connectivity\"," +
       "\"entity_category\":\"diagnostic\"," +
-      "\"device\":{\"identifiers\":[\"" + HA_DEVICE_ID + "\"]}" + "}";
+      "\"device\":{\"identifiers\":[\"" + ha_device_id + "\"]}" + "}";
   mqttClient.publish((String(HA_DISCOVERY_PREFIX) + "/binary_sensor/" +
-                      HA_DEVICE_ID + "/ntp_synced/config")
+                      ha_device_id + "/ntp_synced/config")
                          .c_str(),
                      ntpSensorConfig.c_str(), true);
 
@@ -1087,6 +1092,20 @@ void setup() {
   delay(1000); // Give serial time to initialize
 
   Serial.println("\n=== Wio Fish Timer Starting ===");
+
+  // Initialize dynamic MQTT topics and IDs
+  String deviceName = String(DEVICE_NAME_CONST);
+  mqtt_topic_elapsed = deviceName + "/elapsed";
+  mqtt_topic_threshold = deviceName + "/threshold";
+  mqtt_topic_feeding_time = deviceName + "/feeding_time";
+  mqtt_topic_set_threshold = deviceName + "/set_threshold";
+  mqtt_topic_preset_state = deviceName + "/preset";
+  mqtt_topic_set_preset = deviceName + "/set_preset";
+  mqtt_topic_diagnostics = deviceName + "/diagnostics";
+  mqtt_topic_next_feeding = deviceName + "/next_feeding";
+
+  ha_device_id = "wio_" + deviceName;
+  ha_device_name = "Fish Feeder (" + deviceName + ")";
 
   rtc.begin();
 

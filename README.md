@@ -70,6 +70,7 @@ build_flags =
     '-DMQTT_PORT=1883'
     '-DMQTT_USER="your_mqtt_user"'
     '-DMQTT_PASSWORD="your_mqtt_password"'
+    '-DDEVICE_NAME="fishfeeder"' ; Optional: Unique name for this device (default: fishfeeder)
     '-DTIMEZONE_HOURS=1' ; Timezone in hours (e.g., 1 for UTC+1, -5 for EST)
     ; Optional: Disable MQTT by uncommenting the line below
     ; '-DENABLE_MQTT=false'
@@ -114,16 +115,16 @@ If audio alerts are required, consider using an external piezo buzzer connected 
 
 ## 📊 MQTT Topics
 
-The device publishes to the following topics:
-- `fishfeeder/elapsed`: Seconds since last fed.
-- `fishfeeder/feeding_time`: `true` if hungry, `false` if okay.
-- `fishfeeder/threshold`: Current threshold setting (in hours).
-- `fishfeeder/preset`: Current active feeding schedule preset (e.g., "Weekly", "Custom").
-- `fishfeeder/diagnostics`: JSON payload with system health data.
+The device publishes to the following topics (where `[DEVICE_NAME]` is the configured device name, default `fishfeeder`):
+- `[DEVICE_NAME]/elapsed`: Seconds since last fed.
+- `[DEVICE_NAME]/feeding_time`: `true` if hungry, `false` if okay.
+- `[DEVICE_NAME]/threshold`: Current threshold setting (in hours).
+- `[DEVICE_NAME]/preset`: Current active feeding schedule preset (e.g., "Weekly", "Custom").
+- `[DEVICE_NAME]/diagnostics`: JSON payload with system health data.
 
 It subscribes to:
-- `fishfeeder/set_threshold`: Set the custom threshold (payload: integer hours or days, which are converted to hours).
-- `fishfeeder/set_preset`: Set the active preset (payload: string name, e.g., "Daily", "Custom").
+- `[DEVICE_NAME]/set_threshold`: Set the custom threshold (payload: integer hours or days, which are converted to hours).
+- `[DEVICE_NAME]/set_preset`: Set the active preset (payload: string name, e.g., "Daily", "Custom").
 
 ## 🧩 Dependencies
 
