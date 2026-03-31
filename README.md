@@ -108,6 +108,22 @@ build_flags =
 
 This project uses **PlatformIO**.
 
+### Initial Setup (CLI)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install platformio
+```
+
+Then build and upload:
+
+```bash
+pio run -e seeed_wio_terminal -t upload
+```
+
+### Using VS Code
+
 1. Clone this repository.
 2. Open the folder in VS Code with the PlatformIO extension installed.
 3. Connect your Wio Terminal via USB.
