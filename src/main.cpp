@@ -253,6 +253,8 @@ String getPresetMenuString(FeedingPreset preset) {
   }
 }
 
+void saveConfig(); // forward declaration (defined after setup helpers)
+
 void syncRTC() {
   if (wifiState == WIFI_CONNECTED) {
     // Try to update NTP
@@ -273,6 +275,7 @@ void syncRTC() {
         if (lastFedDateTime.year() < 2025) {
           lastFedDateTime = rtc.now();
           Serial.println("Updated invalid lastFedDateTime to current time");
+          saveConfig();
         }
       } else {
         Serial.print("NTP received invalid epoch (too old): ");
@@ -399,6 +402,7 @@ DateTime getNextFeedingTime() {
 void mqttCallback(char *topic, byte *payload, unsigned int length);
 void connectMQTT();
 void publishHomeAssistantDiscovery();
+void saveConfig();
 
 void drawFish(int x, int y, uint32_t baseColor) {
   // Black outline for body (slightly larger)
@@ -805,6 +809,9 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
       Serial.print("Threshold updated via MQTT to: ");
       Serial.print(thresholdHours);
       Serial.println(" hours");
+      // Note: flash I/O inside an MQTT callback is safe here (no RTOS),
+      // but adds ~few ms latency to MQTT stack processing.
+      saveConfig();
       settingsChanged = true;
     }
   }
@@ -831,6 +838,8 @@ void mqttCallback(char *topic, byte *payload, unsigned int length) {
       thresholdHours = getPresetHours(currentPreset);
       Serial.print("Preset updated to: ");
       Serial.println(getPresetName(currentPreset));
+      // Note: flash I/O inside an MQTT callback — safe, adds ~few ms latency.
+      saveConfig();
       settingsChanged = true;
     }
   }
@@ -1406,6 +1415,7 @@ void loop() {
 
     if (changed) {
       thresholdHours = getPresetHours(currentPreset);
+      saveConfig();
       drawMenu();
       // Immediately publish the change to HA
       if (mqttClient.connected()) {
@@ -1490,6 +1500,7 @@ void loop() {
       if (digitalRead(BTN_RESET) == LOW) {
         lastFedTime = currentMillis;
         lastFedDateTime = rtc.now(); // Update RTC time
+        saveConfig();
         isRedState = false;
         tft.fillScreen(TFT_GREEN);
         drawFish(160, 100, TFT_ORANGE);
