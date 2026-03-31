@@ -1125,6 +1125,39 @@ void applyDefaults() {
   }
 }
 
+void saveConfig() {
+  if (!sfudReady) return;
+
+  Config cfg;
+  cfg.magic        = CONFIG_MAGIC;
+  cfg.preset       = (uint8_t)currentPreset;
+  cfg.customDays   = (uint32_t)customThresholdDays;
+  cfg.lastFedYear  = lastFedDateTime.year();
+  cfg.lastFedMonth = lastFedDateTime.month();
+  cfg.lastFedDay   = lastFedDateTime.day();
+  cfg.lastFedHour  = lastFedDateTime.hour();
+  cfg.lastFedMin   = lastFedDateTime.minute();
+  cfg.lastFedSec   = lastFedDateTime.second();
+
+  // "w" = FA_CREATE_ALWAYS | FA_WRITE: creates file if absent, truncates if present.
+  File f = SFUD.open("/config.bin", "w");
+  if (!f) {
+    Serial.println("[config] saveConfig: failed to open /config.bin for write");
+    return;
+  }
+  uint32_t written = f.write((uint8_t *)&cfg, sizeof(Config));
+  f.close();
+
+  if (written != sizeof(Config)) {
+    Serial.print("[config] saveConfig: short write — expected ");
+    Serial.print(sizeof(Config));
+    Serial.print(" bytes, wrote ");
+    Serial.println(written);
+  } else {
+    Serial.println("[config] saveConfig: OK");
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000); // Give serial time to initialize
