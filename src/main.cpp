@@ -1238,7 +1238,16 @@ void setup() {
 
   rtc.begin();
 
-  applyDefaults();
+  // 104 MHz = QSPI flash max clock on Wio Terminal.
+  // SFUD.begin() mounts the FAT filesystem on the 4MB external QSPI flash.
+  // Use plain int (not UL) to match the begin(int hz) parameter type exactly.
+  sfudReady = SFUD.begin(104000000);
+  if (!sfudReady) {
+    Serial.println("[config] SFUD init failed — settings will not be persisted");
+    applyDefaults();
+  } else {
+    loadConfig();
+  }
 
   timeClient.begin();
   timeClient.setTimeOffset(TIMEZONE_HOURS * 3600);
