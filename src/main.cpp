@@ -6,6 +6,8 @@
 #include <RTC_SAMD51.h>
 #include <WiFiUdp.h>
 #include <rpcWiFi.h>
+#include <Seeed_Arduino_FS.h>
+#include <Seeed_SFUD.h>
 
 LGFX tft;
 RTC_SAMD51 rtc;
@@ -89,6 +91,27 @@ String mqtt_topic_preset_state;
 String mqtt_topic_set_preset;
 String mqtt_topic_diagnostics;
 String mqtt_topic_next_feeding;
+
+// ===== Flash persistence =====
+static const uint32_t CONFIG_MAGIC = 0xFEED1234UL;
+
+// Packed to exactly 16 bytes — static_assert below enforces this.
+// __attribute__((packed)) prevents the 3-byte gap the compiler would insert
+// after the uint8_t preset field to align the following uint32_t.
+struct __attribute__((packed)) Config {
+  uint32_t magic;
+  uint8_t  preset;       // FeedingPreset enum value
+  uint32_t customDays;   // uint32_t, not unsigned long, for stable sizing
+  uint16_t lastFedYear;
+  uint8_t  lastFedMonth;
+  uint8_t  lastFedDay;
+  uint8_t  lastFedHour;
+  uint8_t  lastFedMin;
+  uint8_t  lastFedSec;
+};
+static_assert(sizeof(Config) == 16, "Config struct size changed");
+
+bool sfudReady = false;
 
 // Home Assistant MQTT Discovery topics
 const char *HA_DISCOVERY_PREFIX = "homeassistant";
