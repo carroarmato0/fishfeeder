@@ -1110,6 +1110,21 @@ void publishHomeAssistantDiscovery() {
   Serial.println("Home Assistant discovery published!");
 }
 
+void applyDefaults() {
+  currentPreset       = DEFAULT_FEEDING_PRESET;
+  customThresholdDays = DEFAULT_CUSTOM_DAYS;
+  // Note: when DEFAULT_FEEDING_PRESET == PRESET_CUSTOM, getPresetHours()
+  // reads customThresholdDays (just set above) to compute the threshold.
+  thresholdHours      = getPresetHours(currentPreset);
+  lastFedDateTime     = rtc.now();
+  // When the default preset is not PRESET_CUSTOM, derive customThresholdDays
+  // from the threshold hours so the custom field mirrors the active preset.
+  if (DEFAULT_FEEDING_PRESET != PRESET_CUSTOM) {
+    unsigned long days = thresholdHours / 24;
+    customThresholdDays = (days > 0) ? days : 1;
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000); // Give serial time to initialize
@@ -1132,21 +1147,7 @@ void setup() {
 
   rtc.begin();
 
-  // Initialize schedule from default constants
-  currentPreset = DEFAULT_FEEDING_PRESET;
-  customThresholdDays = DEFAULT_CUSTOM_DAYS; // Set this first
-  thresholdHours =
-      getPresetHours(currentPreset); // Now this works even if default is custom
-
-  // Initialize lastFedDateTime
-  lastFedDateTime = rtc.now();
-
-  // If the chosen default was NOT custom, it makes more sense for the custom
-  // setting to start from a value related to that default.
-  if (DEFAULT_FEEDING_PRESET != PRESET_CUSTOM) {
-    unsigned long days = thresholdHours / 24;
-    customThresholdDays = (days > 0) ? days : 1;
-  }
+  applyDefaults();
 
   timeClient.begin();
   timeClient.setTimeOffset(TIMEZONE_HOURS * 3600);
