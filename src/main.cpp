@@ -1158,6 +1158,64 @@ void saveConfig() {
   }
 }
 
+void loadConfig() {
+  File f = SFUD.open("/config.bin", "r");
+  if (!f) {
+    // Normal on first boot — file does not exist yet.
+    Serial.println("[config] loadConfig: /config.bin not found — applying defaults");
+    applyDefaults();
+    return;
+  }
+
+  Config cfg;
+  uint32_t bytesRead = f.read((uint8_t *)&cfg, sizeof(Config));
+  f.close();
+
+  if (bytesRead != sizeof(Config)) {
+    Serial.println("[config] loadConfig: truncated file — applying defaults");
+    applyDefaults();
+    return;
+  }
+  if (cfg.magic != CONFIG_MAGIC) {
+    Serial.println("[config] loadConfig: bad magic — applying defaults");
+    applyDefaults();
+    return;
+  }
+  if (cfg.preset >= PRESET_COUNT) {
+    Serial.println("[config] loadConfig: preset out of range — applying defaults");
+    applyDefaults();
+    return;
+  }
+  if (cfg.lastFedYear < 2025 || cfg.lastFedYear > 2035) {
+    Serial.println("[config] loadConfig: lastFedYear out of range — applying defaults");
+    applyDefaults();
+    return;
+  }
+  // Guard against a corrupt customDays value for the PRESET_CUSTOM case.
+  // The on-device menu enforces 1–30; restore the same constraint.
+  if (cfg.preset == PRESET_CUSTOM && (cfg.customDays < 1 || cfg.customDays > 30)) {
+    Serial.println("[config] loadConfig: customDays out of range — applying defaults");
+    applyDefaults();
+    return;
+  }
+
+  // All checks passed — apply stored values
+  currentPreset       = (FeedingPreset)cfg.preset;
+  customThresholdDays = cfg.customDays;
+  thresholdHours      = getPresetHours(currentPreset);
+  lastFedDateTime     = DateTime(cfg.lastFedYear, cfg.lastFedMonth, cfg.lastFedDay,
+                                 cfg.lastFedHour, cfg.lastFedMin,   cfg.lastFedSec);
+
+  Serial.print("[config] loadConfig: OK — preset=");
+  Serial.print(getPresetName(currentPreset));
+  Serial.print(" customDays=");
+  Serial.print(customThresholdDays);
+  Serial.print(" lastFed=");
+  Serial.print(cfg.lastFedYear); Serial.print("-");
+  Serial.print(cfg.lastFedMonth); Serial.print("-");
+  Serial.println(cfg.lastFedDay);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000); // Give serial time to initialize
